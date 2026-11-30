@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# An API key says who is calling. Whether the account may use the API right now
+# is the account service's answer, fetched during policy evaluation.
+
+engine_settings:
+  dispatch: policy
+
+secrets:
+  providers:
+    env: { kind: env }
+  values:
+    # The gateway's own credential for the account service.
+    account-token: { provider: env, ref: ACCOUNT_TOKEN }
+
+plugins:
+  # Who is calling. Sets subject.id and nothing about the account.
+  - name: api-keys
+    kind: identity/api-key
+    hooks: [identity.resolve]
+    on_error: fail
+    config:
+      credential: { kind: header, name: Authorization }
+      prefix: "Bearer acct-"
+      provider:
+        kind: file
+        path: ./config/keys.yaml
+        index: sha256
+      record_map:
+        subject:
+          id: user
+
+  # What the account service says about that caller.
+  - name: account
+    kind: metadata/http
+    hooks: [metadata.fetch]
+    mode: sequential
+    # A failed fetch denies the request.
+    on_error: fail
+    capabilities:
+      - perform_http
+      - read_subject
+      - read_secret:account-token
+    config:
+      request:
+        method: GET
+        # Scheme, host and port are fixed here. A request can fill only the
+        # templated path segment, which the engine encodes.
+        url: http://localhost:9130
+        insecure_http: true   # localhost dev, never production
+        path_segments: [v1, accounts, "{subject.id}"]
+        attempt_timeout_milliseconds: 500
+        total_timeout_milliseconds: 1200
+      auth:
+        kind: shared_secret
+        scheme: bearer
+        secret: account-token
+      cache:
+        key: [subject.id]
+        scope:
+          principal: subject.id
+          tenant:
+            invariant: true
+            reason: the demo has one tenant
+          credential: secret.account-token
+        # How long a suspension can take to bite. Short, so scenario 05 can
+        # wait for it.
+        ttl_seconds: 5
+
+global:
+  authentication:
+    - api-keys
+  authorization:
+    pre_invocation:
+      - "require(authenticated)"
+      - "fetch(account)"
+      - "require(metadata.account.active)"
+      - cel: { expr: "metadata.account.tier == 'gold'" }
+  assertions:
+    request:
+      headers:
+        # Replaces any x-account-tier the caller sent.
+        - name: x-account-tier
+          from: metadata.account.tier
+      # The caller's API key stays at the gateway.
+      strip: [authorization]
+  pdp:
+    - kind: cel
