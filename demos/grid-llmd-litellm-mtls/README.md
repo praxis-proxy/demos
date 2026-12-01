@@ -57,8 +57,8 @@ copies each to its cluster.
 ## Prerequisites
 
 kubectl, helm, kind, podman, and a grid checkout whose `praxis-gateway` chart has
-`auth.mode: client-certificate` (praxis-proxy/grid#661). The images are Grid
-v0.3.2.
+`auth.mode: client-certificate`: grid `main` at 34945509 or later, until a
+release after v0.3.2 carries it. The images are Grid v0.3.2.
 
 The clusters, network and addresses (`grid-mtls-*`, `grid-mtls-net`,
 `10.91.0.0/24`) are separate from the plain demo, so both can run at once.
