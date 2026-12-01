@@ -1,0 +1,38 @@
+# Operator for site-a. It enrolls nothing: its identity, grid-site-identity and
+# grid-ca, was issued on the hub and delivered to this namespace before it started.
+#
+# Membership is Local: the GridSite records in site-a-grid-site.yaml are the peer
+# list, and no SWIM runs. Peers poll this site's signals at the provider gateway's
+# address on port 9091, so the signals Service shares that load balancer address.
+
+image:
+  repository: ghcr.io/praxis-proxy/grid-operator
+  tag: v0.3.2
+  pullPolicy: IfNotPresent
+
+site:
+  name: site-a
+
+grid:
+  membership:
+    source: Local
+  peerTrust: spiffe
+
+signals:
+  enabled: true
+  peerIntervalSeconds: "2"
+  # Peers serve signals on this port at their gateway address.
+  peerEndpointPort: 9091
+  # Sharing the address with the gateway needs Cluster traffic policy, so every
+  # peer arrives from a node address; the per-source handshake cap must allow that.
+  maxHandshakesPerSource: 64
+  service:
+    type: LoadBalancer
+    externalTrafficPolicy: Cluster
+    annotations:
+      metallb.io/loadBalancerIPs: "10.91.0.202"
+      metallb.io/allow-shared-ip: provider-edge
+
+gateway:
+  serviceName: provider-gateway
+  port: "8443"

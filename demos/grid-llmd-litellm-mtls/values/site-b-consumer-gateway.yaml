@@ -1,0 +1,65 @@
+# Consumer gateway for site-b: the AI-GW Grid box. The chart renders grid_site_route
+# over the operator-published serving config, and the signals pollers read their
+# identity from the delivered grid-site-identity. No backends are listed: every
+# upstream comes from the operator's dial file, the local provider direct and
+# each peer through its provider gateway at the address its GridSite declares.
+#
+# The listener is mTLS. It serves the site identity and admits one caller: a
+# certificate from the Grid CA naming spiffe://grid.internal/frontdoor/litellm.
+# A request without that certificate fails the handshake and never reaches a
+# filter, so no API key, no policy filter, and no unauthenticated exposure.
+
+fullnameOverride: consumer-gateway
+
+image:
+  repository: ghcr.io/praxis-proxy/grid-gateway
+  tag: v0.3.2
+  flavor: grid-gateway
+  pullPolicy: IfNotPresent
+
+grid:
+  networkName: grid-llmd
+  siteName: site-b
+
+praxisConfig:
+  source: render
+  render:
+    role: consumer
+    auth:
+      mode: client-certificate
+      clientCertificate:
+        spiffeIds:
+          - spiffe://grid.internal/frontdoor/litellm
+    gridServing:
+      enabled: true
+      networkName: grid-llmd
+      gatewayRefName: consumer-gateway
+      siteRoute:
+        availability: {}
+        # Keep a conversation on the site holding its prompt. capacity is
+        # per backend cluster, per gateway replica.
+        prefixAffinity:
+          enabled: true
+          threshold: 0.8
+          exploration: 0.02
+          capacity: 16384
+          ttl_secs: 600
+
+gridIdentity:
+  tlsSecretName: grid-site-identity
+  caSecretName: grid-ca
+
+# The server side of the caller hop. The site identity carries
+# site-b.grid.internal, the name litellm dials.
+listenerTls:
+  secretName: grid-site-identity
+
+service:
+  enabled: true
+  type: LoadBalancer
+  port: 8080
+  annotations:
+    metallb.io/loadBalancerIPs: "10.91.0.223"
+
+podLabels:
+  grid.praxis.fast/consumer-site: site-b
