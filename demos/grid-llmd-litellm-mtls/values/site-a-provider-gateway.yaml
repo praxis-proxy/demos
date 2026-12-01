@@ -1,0 +1,36 @@
+# Provider gateway for site-a: the operator's provider file names the admitted sites and the backend.
+
+fullnameOverride: provider-gateway
+
+image:
+  repository: ghcr.io/praxis-proxy/grid-gateway
+  tag: v0.3.2
+
+grid:
+  networkName: grid-llmd
+  siteName: site-a
+
+praxisConfig:
+  source: render
+  render:
+    role: provider
+    peerTrust:
+      mode: spiffe
+    gridServing:
+      enabled: true
+      # Its provider file lives under its own GridNetwork entry.
+      gatewayRefName: provider-gateway
+
+gridIdentity:
+  tlsSecretName: grid-site-identity
+  caSecretName: grid-ca
+
+service:
+  enabled: true
+  type: LoadBalancer
+  port: 8443
+  annotations:
+    metallb.io/loadBalancerIPs: "10.91.0.202"
+
+podLabels:
+  grid.praxis.fast/provider-site: site-a

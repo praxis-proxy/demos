@@ -1,0 +1,16 @@
+# Operator for site-b: Local membership, identity delivered by up.sh.
+
+site:
+  name: site-b
+
+grid:
+  membership:
+    source: Local
+  peerTrust: spiffe
+
+signals:
+  enabled: true
+  service:
+    type: LoadBalancer
+    annotations:
+      metallb.io/loadBalancerIPs: "10.91.0.224"

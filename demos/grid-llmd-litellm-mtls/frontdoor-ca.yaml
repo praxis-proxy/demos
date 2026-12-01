@@ -1,0 +1,85 @@
+# Front door CA on the hub, separate from the Grid CA: it signs the litellm hop only.
+# A ClusterIssuer reads its CA from cert-manager's namespace, so the key lives there.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: frontdoor-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: frontdoor-root-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: frontdoor-root-ca
+  secretName: frontdoor-root-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: frontdoor-selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: frontdoor-ca
+spec:
+  ca:
+    secretName: frontdoor-root-ca
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: litellm
+---
+# litellm's client certificate, also written as one PEM for httpx.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: litellm-client
+  namespace: litellm
+spec:
+  secretName: litellm-client
+  commonName: litellm
+  duration: 720h
+  renewBefore: 240h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    encoding: PKCS8
+    rotationPolicy: Always
+  usages: [digital signature, client auth]
+  additionalOutputFormats:
+    - type: CombinedPEM
+  issuerRef:
+    name: frontdoor-ca
+    kind: ClusterIssuer
+---
+# The consumer's listener certificate; its ca.crt is the CA the consumer checks callers against.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: consumer-listener
+  namespace: grid
+spec:
+  secretName: consumer-listener
+  commonName: consumer-gateway.grid.svc
+  dnsNames:
+    - consumer-gateway.grid.svc
+    - hub.frontdoor.internal
+  duration: 720h
+  renewBefore: 240h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    encoding: PKCS8
+    rotationPolicy: Always
+  usages: [digital signature, server auth]
+  issuerRef:
+    name: frontdoor-ca
+    kind: ClusterIssuer

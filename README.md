@@ -45,6 +45,7 @@ runtime assertions. Each demo requires a local
 | [grid-llmd-pool-metrics](demos/grid-llmd-pool-metrics/) | EPP telemetry, Grid scoring, A-to-B-to-A capacity failover |
 | [grid-combined-site](demos/grid-combined-site/) | Consumer and secured provider roles colocated at each site |
 | [grid-llmd-litellm](demos/grid-llmd-litellm/) | Enrolled two-site grid over llm-d, routed by grid_site_route, behind a litellm front door that owns caller auth |
+| [grid-llmd-litellm-mtls](demos/grid-llmd-litellm-mtls/) | A litellm front door over mTLS to one hub, which routes to two llm-d sites; a separate front door CA keeps callers out of the Grid CA |
 
 ## Grid Labs and Guides
 
