@@ -5,30 +5,55 @@ litellm to the consumer gateway.
 
 In the plain demo the consumer gateway runs `auth.mode: none` behind litellm, and
 anything that reaches its address routes inference. Here the consumer listener
-requires a client certificate from the Grid CA, and admits one identity:
-`spiffe://grid.internal/frontdoor/litellm`. A request without it fails the TLS
-handshake and never reaches a filter. Every hop in the request path is now mTLS
-with a SPIFFE ID check:
+requires a client certificate and admits one identity,
+`spiffe://frontdoor.internal/litellm`. A request without it fails the TLS
+handshake and never reaches a filter.
 
-| Hop | Client presents | Server admits |
+![Two trust domains: the front door CA secures litellm to the consumer gateways, the Grid CA secures everything between sites](diagrams/trust.svg)
+
+## How it works
+
+Two CAs run on the hub, each for one kind of hop. Neither one's certificates are
+valid where the other's are expected.
+
+| CA | Issues | Secures |
 |---|---|---|
-| litellm → consumer gateway | `spiffe://grid.internal/frontdoor/litellm` | that ID only |
-| consumer → peer provider gateway | `spiffe://grid.internal/site/<site>` | the listed sites |
-| signals pull | `spiffe://grid.internal/site/<site>` | the listed sites |
+| Front door CA | litellm's client certificate, each consumer gateway's listener certificate | litellm to a consumer gateway |
+| Grid CA | one identity per site | consumer to provider, across sites and locally; the signals pull |
 
-Callers still authenticate to litellm with a virtual key. litellm is the only
-holder of a front-door certificate, so it stays the only way into the grid.
+A request takes these steps:
+
+1. The caller sends a virtual key to litellm, which checks it against its key
+   store. This is the only place a caller credential is checked.
+2. litellm picks an entry, site-a or site-b, and opens mTLS to that consumer
+   gateway at `site-<x>.frontdoor.internal`. It presents its front door
+   certificate and checks the gateway's listener certificate against the front
+   door CA.
+3. The consumer gateway's listener verifies the client certificate against the
+   front door CA and requires the SPIFFE ID `spiffe://frontdoor.internal/litellm`.
+   Anything else ends at the handshake. The gateway strips the Authorization
+   header.
+4. `grid_site_route` picks the site that serves the request, from the signals
+   the operator pulls from each peer over Grid mTLS.
+5. The consumer dials that site's provider gateway with its grid identity. The
+   provider admits only the sites its config lists, by SPIFFE ID, and forwards
+   to the local llm-d, where the EPP picks the pod.
+
+litellm holds no Grid certificate and trusts no Grid CA, and no site certificate
+passes the consumer listener. The front door can only enter the grid, and a site
+cannot pose as the front door.
 
 Everything else is the plain demo: two kind clusters, Local membership with no
-SWIM, identities issued on the hub by cert-manager with no enrollment service, and
-the same llm-d layer, which this demo installs from
+SWIM and no ACM, site identities issued on the hub by cert-manager with no
+enrollment service, and the same llm-d layer, which this demo installs from
 `../grid-llmd-litellm/charts/llmd-site`. Read that README for the grid itself;
 this one covers what differs.
 
 ## Prerequisites
 
 kubectl, helm, kind, podman, and a grid checkout whose `praxis-gateway` chart has
-`auth.mode: client-certificate`. The images are Grid v0.3.2.
+`auth.mode: client-certificate` (praxis-proxy/grid#661). The images are Grid
+v0.3.2.
 
 The clusters, network and addresses are separate from the plain demo
 (`grid-mtls-site-a`, `grid-mtls-site-b`, `grid-mtls-net`, `10.91.0.0/24`), so
@@ -42,23 +67,22 @@ CTX_A=kind-grid-mtls-site-a CTX_B=kind-grid-mtls-site-b NET=grid-mtls-net \
   ./litellm/start-litellm.sh
 ```
 
-`up.sh` runs the plain demo's steps with one addition: after the site identities,
-it applies [`frontdoor-certificate.yaml`](frontdoor-certificate.yaml) on the hub.
-That Certificate is issued by the same `grid-ca` Issuer that signs the sites, and
-carries only a SPIFFE URI and `client auth`:
+`up.sh` runs the plain demo's steps with two additions.
 
-```yaml
-spec:
-  secretName: frontdoor-litellm
-  uris:
-    - spiffe://grid.internal/frontdoor/litellm
-  usages: [digital signature, client auth]
-  issuerRef:
-    name: grid-ca
-```
+**The front door CA.** [`frontdoor-ca.yaml`](frontdoor-ca.yaml) creates it on the
+hub in its own namespace, `frontdoor-ca`, apart from the Grid CA key in
+`grid-enrollment`. A self-signed Issuer roots it, and a CA Issuer signs three
+leaves:
 
-It has no DNS name and no server usage, so it cannot serve, and its ID is not a
-site, so no provider gateway admits it.
+| Certificate | Names | Usage |
+|---|---|---|
+| `frontdoor-litellm` | `spiffe://frontdoor.internal/litellm` | client auth |
+| `consumer-site-a` | `site-a.frontdoor.internal` | server auth |
+| `consumer-site-b` | `site-b.frontdoor.internal` | server auth |
+
+**Delivery to each site.** Beside `grid-site-identity` and `grid-ca`, each
+site's `grid` namespace gets the consumer's listener certificate as
+`consumer-listener` and the front door CA bundle as `frontdoor-ca`.
 
 ## The consumer gateway
 
@@ -70,15 +94,15 @@ praxisConfig:
     auth:
       mode: client-certificate
       clientCertificate:
+        caSecretName: frontdoor-ca
         spiffeIds:
-          - spiffe://grid.internal/frontdoor/litellm
+          - spiffe://frontdoor.internal/litellm
 
 listenerTls:
-  secretName: grid-site-identity
+  secretName: consumer-listener
 ```
 
-The chart renders that as a TLS listener that verifies callers against the Grid
-CA in `gridIdentity` and requires a listed SPIFFE ID:
+The chart renders that as:
 
 ```yaml
 listeners:
@@ -89,38 +113,34 @@ listeners:
         - cert_path: "/etc/praxis/listener-tls/tls.crt"
           key_path: "/etc/praxis/listener-tls/tls.key"
       client_ca:
-        ca_path: "/etc/praxis/tls/ca.crt"
+        ca_path: "/etc/praxis/client-ca/ca.crt"
       client_cert_mode: require_named
       trusted_spiffe_ids:
-        - "spiffe://grid.internal/frontdoor/litellm"
+        - "spiffe://frontdoor.internal/litellm"
 ```
 
-The list is required. The Grid CA also signs every site, so without it any site
-certificate would pass as a caller. With the mode set, the chart no longer asks
-for `allowUnauthenticatedExposure` on the LoadBalancer Service, since the
-listener authenticates every connection itself.
-
-The server certificate is the site identity, which names
-`site-<x>.grid.internal`. litellm dials that name and checks it against the Grid
-CA.
+The chart refuses the Grid CA Secrets as `caSecretName`. With the mode set, it
+no longer asks for `allowUnauthenticatedExposure` on the LoadBalancer Service,
+because the listener authenticates every connection itself. The gateway still
+mounts its grid identity for the hops after it.
 
 ## The front door
 
-`start-litellm.sh` reads the front door's certificate and the Grid CA from the
+`start-litellm.sh` reads litellm's certificate and the front door CA from the
 hub Secret `frontdoor-litellm` into `litellm/certs/`, which git ignores, and
 mounts them into the container. Three settings make litellm present it:
 
 | Setting | Why |
 |---|---|
 | `SSL_CERTIFICATE=/certs/client.pem` | the client certificate and key, one PEM |
-| `SSL_VERIFY=/certs/ca.crt` | the CA the gateways' certificates are checked against |
+| `SSL_VERIFY=/certs/ca.crt` | the front door CA, which signs the consumer listeners |
 | `DISABLE_AIOHTTP_TRANSPORT=True` | the default aiohttp transport does not carry a client certificate; httpx does |
 
 The model entries use `hosted_vllm/`, not `openai/`. litellm's openai provider
 builds its own HTTP client and does not present `SSL_CERTIFICATE`, while
 `hosted_vllm` goes through litellm's shared client, which does. Each entry dials
-`https://site-<x>.grid.internal:8080/v1`, and `--add-host` maps the name to the
-consumer's load balancer address.
+`https://site-<x>.frontdoor.internal:8080/v1`, and `--add-host` maps the name to
+the consumer's load balancer address.
 
 ## Verify
 
@@ -133,53 +153,48 @@ curl -si http://127.0.0.1:4000/v1/chat/completions \
   -d '{"model":"Qwen/Qwen3-0.6B","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-What is new is that nothing else gets in. From a container on the demo network,
-a client with no certificate fails the handshake:
+The rest checks that nothing else gets in. Each runs curl in a container on the
+demo network:
 
 ```bash
-podman run --rm --network grid-mtls-net \
-  --add-host site-a.grid.internal:10.91.0.203 \
-  -v "$PWD/litellm/certs:/certs:ro,Z" \
-  docker.io/curlimages/curl:8.11.1 \
-  -sS --cacert /certs/ca.crt https://site-a.grid.internal:8080/v1/models
+probe() {
+  podman run --rm --network grid-mtls-net \
+    --add-host site-a.frontdoor.internal:10.91.0.203 \
+    -v "$PWD/litellm/certs:/certs:ro,Z" \
+    docker.io/curlimages/curl:8.11.1 -sS --cacert /certs/ca.crt "$@" \
+    https://site-a.frontdoor.internal:8080/v1/models
+}
 ```
 
-The front door's certificate gets through:
+With no certificate, the handshake fails:
 
 ```bash
-podman run --rm --network grid-mtls-net \
-  --add-host site-a.grid.internal:10.91.0.203 \
-  -v "$PWD/litellm/certs:/certs:ro,Z" \
-  docker.io/curlimages/curl:8.11.1 \
-  -sS --cacert /certs/ca.crt --cert /certs/client.pem \
-  https://site-a.grid.internal:8080/v1/models
+probe
 ```
 
-A site certificate is from the same CA but is not on the list, so it is refused
-too. Try site-b's identity against site-a's consumer:
+With litellm's certificate, the request gets through:
 
 ```bash
-kubectl --context kind-grid-mtls-site-b -n grid get secret grid-site-identity \
-  -o go-template='{{index .data "tls.crt"}}' | base64 -d > /tmp/site-b.pem
-kubectl --context kind-grid-mtls-site-b -n grid get secret grid-site-identity \
-  -o go-template='{{index .data "tls.key"}}' | base64 -d >> /tmp/site-b.pem
+probe --cert /certs/client.pem
+```
 
-podman run --rm --network grid-mtls-net \
-  --add-host site-a.grid.internal:10.91.0.203 \
-  -v "$PWD/litellm/certs:/certs:ro,Z" -v /tmp/site-b.pem:/site-b.pem:ro,Z \
-  docker.io/curlimages/curl:8.11.1 \
-  -sS --cacert /certs/ca.crt --cert /site-b.pem \
-  https://site-a.grid.internal:8080/v1/models
+With a site identity, which the Grid CA signed, the handshake fails too:
 
-rm /tmp/site-b.pem
+```bash
+for k in tls.crt tls.key; do
+  kubectl --context kind-grid-mtls-site-b -n grid get secret grid-site-identity \
+    -o go-template="{{index .data \"$k\"}}" | base64 -d
+done > litellm/certs/site-b.pem
+probe --cert /certs/site-b.pem
+rm litellm/certs/site-b.pem
 ```
 
 ## Renewal
 
-The front door's certificate lasts 30 days and cert-manager renews it 10 days
-before expiry. Renewal rewrites the hub Secret only. Run `start-litellm.sh` again
-to copy the new one and restart the container; in a fleet, whatever delivers the
-site identities delivers this one too.
+The front door certificates last 30 days, and cert-manager renews them 10 days
+before expiry. Renewal rewrites the hub Secrets only. Run `up.sh` again to copy
+the listener certificates to the sites, and `start-litellm.sh` to copy litellm's
+and restart it.
 
 ## Addresses
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Two Grid sites over llm-d, behind a litellm front door that reaches them over mTLS.
 #
-# site-a is the hub: cert-manager there issues both sites' identities and the
-# front door's client identity from one Grid CA, and this script copies each
-# where it is used. No enrollment service runs. Membership is Local: each site's
+# site-a is the hub. cert-manager there runs two CAs: the Grid CA issues both
+# sites' identities, and a separate front door CA issues litellm's client
+# certificate and the consumer gateways' listener certificates. This script
+# copies each where it is used. No enrollment service runs. Membership is Local: each site's
 # values list its peers as GridSite records, and no SWIM runs. Every hop is mTLS:
 # litellm to a consumer gateway, consumer to a peer's provider gateway, and the
 # signals pull. Each gateway admits a peer on its SPIFFE ID.
@@ -94,9 +95,9 @@ for s in $SITES; do
   k "$HUB" -n grid-enrollment get secret "grid-${s}" >/dev/null
 done
 
-echo "== the front door's client identity, issued on the hub =="
-k "$HUB" apply -f "$HERE/frontdoor-certificate.yaml" >/dev/null
-k "$HUB" -n grid-enrollment wait --for=condition=Ready certificate/frontdoor-litellm --timeout=120s >/dev/null
+echo "== the front door CA and its certificates, on the hub =="
+k "$HUB" apply -f "$HERE/frontdoor-ca.yaml" >/dev/null
+k "$HUB" -n frontdoor-ca wait --for=condition=Ready certificate --all --timeout=180s >/dev/null
 
 echo "== identities delivered, then an operator and the site topology per site =="
 secret_key() { # <ctx> <ns> <secret> <key>: go-template, not jsonpath, since a key like ca.crt has a dot in it.
@@ -125,6 +126,19 @@ for s in $SITES; do
   h "$s" upgrade --install grid-site "$CHARTS/grid-site" -n grid \
     --values "$HERE/values/${s}-grid-site.yaml" --wait --timeout 300s
   k "$s" -n grid rollout status deployment/grid-operator --timeout=300s >/dev/null
+done
+
+# The consumer listener is the front door's side of the caller hop, so its
+# certificate and the CA it checks litellm against both come from the front door
+# CA. Neither is a Grid identity.
+for s in $SITES; do
+  secret_key "$HUB" frontdoor-ca "consumer-${s}" tls.crt > "$WORK/consumer-${s}.crt"
+  secret_key "$HUB" frontdoor-ca "consumer-${s}" tls.key > "$WORK/consumer-${s}.key"
+  k "$s" -n grid create secret tls consumer-listener \
+    --cert="$WORK/consumer-${s}.crt" --key="$WORK/consumer-${s}.key" \
+    --dry-run=client -o yaml | k "$s" apply -f - >/dev/null
+  rm -f "$WORK/consumer-${s}.key"
+  copy_secret "$HUB" frontdoor-ca frontdoor-litellm ca.crt "$s" grid frontdoor-ca
 done
 
 echo "== provider gateway, consumer gateway =="

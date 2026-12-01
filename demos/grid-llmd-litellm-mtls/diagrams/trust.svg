@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660">
+<defs><marker id="ah-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94A3B8"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#F59E0B"/></marker><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3B82F6"/></marker></defs>
+<rect width="1200" height="660" fill="#ffffff"/>
+<rect x="40" y="232" width="110" height="64" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+<text x="95" y="260" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0F172A" text-anchor="middle">Caller</text>
+<text x="95" y="280" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#64748B" text-anchor="middle">virtual key</text>
+<rect x="200" y="196" width="190" height="136" rx="6" fill="#FFFBEB" stroke="#F59E0B" stroke-width="2"/>
+<text x="215" y="222" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#92400E" text-anchor="start">litellm</text>
+<rect x="215" y="236" width="160" height="26" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+<text x="295.0" y="253.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">checks the key</text>
+<rect x="215" y="272" width="160" height="26" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+<text x="295.0" y="289.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">client certificate</text>
+<text x="295" y="322" font-family="Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#B45309" text-anchor="middle">frontdoor.internal/litellm</text>
+<line x1="150" y1="264" x2="196" y2="264" stroke="#94A3B8" stroke-width="2.5" marker-end="url(#ah-grey)"/>
+<rect x="450" y="40" width="710" height="220" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="466" y="66" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">site-a</text>
+<rect x="470" y="84" width="200" height="156" rx="6" fill="#ffffff" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="484" y="108" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A" text-anchor="start">Consumer gateway</text>
+<rect x="484" y="122" width="172" height="26" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+<text x="570.0" y="139.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">admits litellm only</text>
+<rect x="484" y="158" width="172" height="26" rx="6" fill="#EEF2F7" stroke="#CBD5E1" stroke-width="1"/>
+<text x="570.0" y="175.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="middle">grid_site_route</text>
+<rect x="484" y="194" width="172" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+<text x="570.0" y="211.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#1D4ED8" text-anchor="middle">grid identity</text>
+<rect x="740" y="84" width="190" height="156" rx="6" fill="#ffffff" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="754" y="108" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A" text-anchor="start">Provider gateway</text>
+<rect x="754" y="122" width="162" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+<text x="835.0" y="139.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#1D4ED8" text-anchor="middle">admits listed sites</text>
+<rect x="754" y="158" width="162" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+<text x="835.0" y="175.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#1D4ED8" text-anchor="middle">grid identity</text>
+<rect x="980" y="84" width="160" height="156" rx="6" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.5"/>
+<text x="994" y="108" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#6D28D9" text-anchor="start">llm-d</text>
+<rect x="994" y="122" width="132" height="26" rx="6" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="1"/>
+<text x="1060.0" y="139.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#6D28D9" text-anchor="middle">Envoy + EPP</text>
+<rect x="994" y="158" width="132" height="26" rx="6" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="1"/>
+<text x="1060.0" y="175.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#6D28D9" text-anchor="middle">vLLM pods</text>
+<line x1="670" y1="135" x2="736" y2="135" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#ah-blue)"/>
+<line x1="930" y1="162" x2="976" y2="162" stroke="#94A3B8" stroke-width="2.5" marker-end="url(#ah-grey)"/>
+<rect x="450" y="290" width="710" height="220" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="466" y="316" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">site-b</text>
+<rect x="470" y="334" width="200" height="156" rx="6" fill="#ffffff" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="484" y="358" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A" text-anchor="start">Consumer gateway</text>
+<rect x="484" y="372" width="172" height="26" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
+<text x="570.0" y="389.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">admits litellm only</text>
+<rect x="484" y="408" width="172" height="26" rx="6" fill="#EEF2F7" stroke="#CBD5E1" stroke-width="1"/>
+<text x="570.0" y="425.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="middle">grid_site_route</text>
+<rect x="484" y="444" width="172" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+<text x="570.0" y="461.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#1D4ED8" text-anchor="middle">grid identity</text>
+<rect x="740" y="334" width="190" height="156" rx="6" fill="#ffffff" stroke="#CBD5E1" stroke-width="1.5"/>
+<text x="754" y="358" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A" text-anchor="start">Provider gateway</text>
+<rect x="754" y="372" width="162" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+<text x="835.0" y="389.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#1D4ED8" text-anchor="middle">admits listed sites</text>
+<rect x="754" y="408" width="162" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+<text x="835.0" y="425.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#1D4ED8" text-anchor="middle">grid identity</text>
+<rect x="980" y="334" width="160" height="156" rx="6" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.5"/>
+<text x="994" y="358" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#6D28D9" text-anchor="start">llm-d</text>
+<rect x="994" y="372" width="132" height="26" rx="6" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="1"/>
+<text x="1060.0" y="389.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#6D28D9" text-anchor="middle">Envoy + EPP</text>
+<rect x="994" y="408" width="132" height="26" rx="6" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="1"/>
+<text x="1060.0" y="425.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#6D28D9" text-anchor="middle">vLLM pods</text>
+<line x1="670" y1="385" x2="736" y2="385" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#ah-blue)"/>
+<line x1="930" y1="412" x2="976" y2="412" stroke="#94A3B8" stroke-width="2.5" marker-end="url(#ah-grey)"/>
+<line x1="390" y1="236" x2="466" y2="140" stroke="#F59E0B" stroke-width="3" marker-end="url(#ah-amber)"/>
+<line x1="390" y1="292" x2="466" y2="388" stroke="#F59E0B" stroke-width="3" marker-end="url(#ah-amber)"/>
+<text x="408" y="176" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#B45309" text-anchor="middle">mTLS</text>
+<line x1="670" y1="212" x2="736" y2="360" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#ah-blue)"/>
+<text x="740" y="276" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1D4ED8" text-anchor="start">cross-site mTLS</text>
+<line x1="900" y1="244" x2="900" y2="330" stroke="#3B82F6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah-blue)" marker-start="url(#ah-blue)"/>
+<text x="910" y="292" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1D4ED8" text-anchor="start">signals</text>
+<rect x="200" y="540" width="960" height="96" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="1144" y="560" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#64748B" text-anchor="end">cert-manager on the hub</text>
+<rect x="216" y="560" width="290" height="62" rx="6" fill="#FFFBEB" stroke="#F59E0B" stroke-width="2"/>
+<text x="230" y="584" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#92400E" text-anchor="start">Front door CA</text>
+<text x="230" y="606" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#B45309" text-anchor="start">litellm client, consumer listeners</text>
+<rect x="740" y="560" width="250" height="62" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="2"/>
+<text x="754" y="584" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1D4ED8" text-anchor="start">Grid CA</text>
+<text x="754" y="606" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#3B82F6" text-anchor="start">site identities only</text>
+<line x1="295" y1="556" x2="295" y2="336" stroke="#F59E0B" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah-amber)"/>
+<line x1="835" y1="556" x2="835" y2="514" stroke="#3B82F6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah-blue)"/>
+</svg>

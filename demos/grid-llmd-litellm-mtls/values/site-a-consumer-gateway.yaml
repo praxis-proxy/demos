@@ -4,10 +4,10 @@
 # upstream comes from the operator's dial file, the local provider direct and
 # each peer through its provider gateway at the address its GridSite declares.
 #
-# The listener is mTLS. It serves the site identity and admits one caller: a
-# certificate from the Grid CA naming spiffe://grid.internal/frontdoor/litellm.
-# A request without that certificate fails the handshake and never reaches a
-# filter, so no API key, no policy filter, and no unauthenticated exposure.
+# The listener is mTLS on the front door CA, never the Grid CA, which keeps to
+# site-to-site identity. It serves site-a.frontdoor.internal and admits one
+# caller, spiffe://frontdoor.internal/litellm. A request without that
+# certificate fails the handshake and never reaches a filter.
 
 fullnameOverride: consumer-gateway
 
@@ -28,8 +28,9 @@ praxisConfig:
     auth:
       mode: client-certificate
       clientCertificate:
+        caSecretName: frontdoor-ca
         spiffeIds:
-          - spiffe://grid.internal/frontdoor/litellm
+          - spiffe://frontdoor.internal/litellm
     gridServing:
       enabled: true
       networkName: grid-llmd
@@ -49,10 +50,9 @@ gridIdentity:
   tlsSecretName: grid-site-identity
   caSecretName: grid-ca
 
-# The server side of the caller hop. The site identity carries
-# site-a.grid.internal, the name litellm dials.
+# Issued by the front door CA for site-a.frontdoor.internal, the name litellm dials.
 listenerTls:
-  secretName: grid-site-identity
+  secretName: consumer-listener
 
 service:
   enabled: true
