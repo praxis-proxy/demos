@@ -102,7 +102,8 @@ default per-source handshake cap applies.
 
 ## The consumer gateway
 
-The hub's consumer values differ from the plain demo's in two places:
+The hub's consumer values turn on the client-certificate mode and the listener
+certificate:
 
 ```yaml
 praxisConfig:
@@ -138,6 +139,10 @@ hop. The chart refuses the Grid CA Secrets as `caSecretName`.
 With the mode set, it no longer asks for `allowUnauthenticatedExposure` on the
 LoadBalancer Service, because the listener authenticates every connection
 itself. The gateway still mounts its Grid identity for the hop to the sites.
+
+The filter settings follow the single-cluster production config: a 64 MiB
+response limit, and prefix affinity with no exploration and 1,048,576 entries
+per pool.
 
 ## The front door
 

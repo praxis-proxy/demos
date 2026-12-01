@@ -19,8 +19,17 @@ praxisConfig:
       clientCertificate:
         # The listener Secret's ca.crt is the front door CA, issued in place by cert-manager.
         caSecretName: consumer-listener
+    bodyLimits:
+      maxResponseBytes: 67108864
     gridServing:
       enabled: true
+      siteRoute:
+        prefixAffinity:
+          enabled: true
+          threshold: 0.8
+          exploration: 0
+          capacity: 1048576
+          ttl_secs: 600
 
 gridIdentity:
   tlsSecretName: grid-site-identity
