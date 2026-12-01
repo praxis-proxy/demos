@@ -65,7 +65,12 @@ The clusters, network and addresses (`grid-mtls-*`, `grid-mtls-net`,
 
 ## Install
 
+The grid charts come from a checkout pinned to the commit that added the
+client-certificate mode:
+
 ```bash
+git clone https://github.com/praxis-proxy/grid.git ~/grid
+git -C ~/grid checkout 34945509
 GRID_REPO=~/grid ./up.sh
 ./litellm/start-litellm.sh
 ```
