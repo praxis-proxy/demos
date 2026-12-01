@@ -36,8 +36,9 @@ A request takes these steps:
 4. `grid_site_route` picks the site that serves the request, from the signals
    the operator pulls from each peer over Grid mTLS.
 5. The consumer dials that site's provider gateway with its grid identity. The
-   provider admits only the sites its config lists, by SPIFFE ID, and forwards
-   to the local llm-d, where the EPP picks the pod.
+   provider admits only the sites in the provider file the operator writes from
+   its GridSites, so no values file lists them, and forwards to the local llm-d,
+   where the EPP picks the pod.
 
 litellm holds no Grid certificate and trusts no Grid CA, and no site certificate
 passes the consumer listener. The front door can only enter the grid, and a site

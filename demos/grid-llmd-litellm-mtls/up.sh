@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# Two Grid sites over llm-d, behind a litellm front door that reaches them over mTLS.
-#
-# site-a is the hub. cert-manager there runs two CAs: the Grid CA issues both
-# sites' identities, and a separate front door CA issues litellm's client
-# certificate and the consumer gateways' listener certificates. This script
-# copies each where it is used. No enrollment service runs. Membership is Local: each site's
-# values list its peers as GridSite records, and no SWIM runs. Every hop is mTLS:
-# litellm to a consumer gateway, consumer to a peer's provider gateway, and the
-# signals pull. Each gateway admits a peer on its SPIFFE ID.
+# Two Grid sites over llm-d behind a litellm front door, mTLS on every hop. site-a is the hub.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-# The llm-d layer is the same as the plain demo, so this one installs that chart.
 LLMD_CHART="$HERE/../grid-llmd-litellm/charts/llmd-site"
 GRID_REPO=${GRID_REPO:?path to a praxis-proxy/grid checkout at the release being installed}
 CHARTS="$GRID_REPO/charts"
@@ -22,8 +13,7 @@ SITES=${SITES:-"site-a site-b"}
 METALLB=${METALLB:-https://raw.githubusercontent.com/metallb/metallb/v0.14.9/config/manifests/metallb-native.yaml}
 CERT_MANAGER=${CERT_MANAGER:-https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml}
 
-# One pool per site. A shared pool on a shared L2 network hands the same address
-# to both clusters, and the second claimant silently wins.
+# One pool per site, or both clusters claim the same address.
 declare -A LB_RANGES=(
   [site-a]="10.91.0.200-10.91.0.219"
   [site-b]="10.91.0.220-10.91.0.239"
@@ -79,14 +69,13 @@ for s in $SITES; do
 done
 
 echo "== identities, issued on the hub =="
-# The webhook admits Certificates a little after its rollout reports ready.
+# The webhook admits Certificates shortly after it reports ready.
 for _ in $(seq 1 30); do
   if h "$HUB" upgrade --install grid-enrollment "$CHARTS/grid-enrollment" \
       -n grid-enrollment --create-namespace --values "$HERE/values/hub-grid-enrollment.yaml" >/dev/null 2>&1
   then break; fi
   sleep 5
 done
-# The issued Secret is grid-<site>, the secretName the hub values give each site.
 for s in $SITES; do
   for _ in $(seq 1 60); do
     k "$HUB" -n grid-enrollment get secret "grid-${s}" >/dev/null 2>&1 && break
@@ -109,9 +98,7 @@ copy_secret() {
     | k "$to" -n "$tons" create secret generic "$target" --from-file="$key"=/dev/stdin \
       --dry-run=client -o yaml | k "$to" apply -f - >/dev/null
 }
-# Two Secrets cross clusters, the site's identity and the Grid CA, the same two
-# an ACM or OCM policy places on every selected cluster in a fleet. The operator
-# reads tls.crt and tls.key from grid-site-identity and ca.crt from grid-ca.
+# The site identity and the Grid CA; in a fleet an ACM or OCM policy delivers these.
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 for s in $SITES; do
   secret_key "$HUB" grid-enrollment "grid-${s}" tls.crt > "$WORK/${s}.crt"
@@ -120,7 +107,7 @@ for s in $SITES; do
     --dry-run=client -o yaml | k "$s" apply -f - >/dev/null
   rm -f "$WORK/${s}.key"
   copy_secret "$HUB" grid-enrollment "grid-${s}" ca.crt "$s" grid grid-ca
-  # No --wait: the operator serves nothing until its GridNetwork exists, which grid-site declares next.
+  # No --wait: the operator waits for the GridNetwork that grid-site declares.
   h "$s" upgrade --install grid-operator "$CHARTS/grid-operator" -n grid \
     --values "$HERE/values/${s}-grid-operator.yaml"
   h "$s" upgrade --install grid-site "$CHARTS/grid-site" -n grid \
@@ -128,9 +115,7 @@ for s in $SITES; do
   k "$s" -n grid rollout status deployment/grid-operator --timeout=300s >/dev/null
 done
 
-# The consumer listener is the front door's side of the caller hop, so its
-# certificate and the CA it checks litellm against both come from the front door
-# CA. Neither is a Grid identity.
+# Consumer listener certificate and the front door CA it checks litellm against.
 for s in $SITES; do
   secret_key "$HUB" frontdoor-ca "consumer-${s}" tls.crt > "$WORK/consumer-${s}.crt"
   secret_key "$HUB" frontdoor-ca "consumer-${s}" tls.key > "$WORK/consumer-${s}.key"

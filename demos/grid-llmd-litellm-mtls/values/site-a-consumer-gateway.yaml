@@ -1,13 +1,4 @@
-# Consumer gateway for site-a: the AI-GW Grid box. The chart renders grid_site_route
-# over the operator-published serving config, and the signals pollers read their
-# identity from the delivered grid-site-identity. No backends are listed: every
-# upstream comes from the operator's dial file, the local provider direct and
-# each peer through its provider gateway at the address its GridSite declares.
-#
-# The listener is mTLS on the front door CA, never the Grid CA, which keeps to
-# site-to-site identity. It serves site-a.frontdoor.internal and admits one
-# caller, spiffe://frontdoor.internal/litellm. A request without that
-# certificate fails the handshake and never reaches a filter.
+# Consumer gateway for site-a: mTLS listener that admits only litellm.
 
 fullnameOverride: consumer-gateway
 
@@ -37,8 +28,6 @@ praxisConfig:
       gatewayRefName: consumer-gateway
       siteRoute:
         availability: {}
-        # Keep a conversation on the site holding its prompt. capacity is
-        # per backend cluster, per gateway replica.
         prefixAffinity:
           enabled: true
           threshold: 0.8
@@ -50,7 +39,7 @@ gridIdentity:
   tlsSecretName: grid-site-identity
   caSecretName: grid-ca
 
-# Issued by the front door CA for site-a.frontdoor.internal, the name litellm dials.
+# Front door CA certificate for site-a.frontdoor.internal.
 listenerTls:
   secretName: consumer-listener
 

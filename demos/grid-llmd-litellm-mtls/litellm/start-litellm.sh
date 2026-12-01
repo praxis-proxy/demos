@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Front door for the two-site Grid topology, reaching the consumer gateways over mTLS.
-#
-# litellm is the auth boundary for callers: it holds a key store, the master key
-# administers it, and callers present a virtual key minted per caller. Toward the
-# grid it presents its own certificate, spiffe://frontdoor.internal/litellm,
-# from the front door CA on the hub. That CA is not the Grid CA, which only
-# identifies sites to each other. The consumer gateways admit this identity and
-# nothing else, so no key crosses into the grid and no caller skips the front door.
+# litellm front door: callers present a virtual key, litellm presents its front door certificate.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -33,8 +26,7 @@ IP_A=$(lb_ip "$CTX_A")
 IP_B=$(lb_ip "$CTX_B")
 [[ -n $IP_A && -n $IP_B ]] || { echo "a consumer gateway has no load balancer address" >&2; exit 1; }
 
-# The front door's identity and its CA, read from the Secret cert-manager wrote
-# on the hub. httpx takes the certificate and key as one PEM file.
+# httpx wants the certificate and key in one PEM.
 secret_key() {
   kubectl --context "$HUB_CTX" -n frontdoor-ca get secret frontdoor-litellm \
     -o go-template="{{index .data \"$1\"}}" | base64 -d
@@ -45,13 +37,7 @@ chmod 700 "$CERTS"
 secret_key ca.crt > "$CERTS/ca.crt"
 chmod 600 "$CERTS/client.pem"
 
-# Both sites carry the same model name. litellm picks an entry; Grid picks the
-# site that serves it, so this is a front door, not a load balancer.
-#
-# hosted_vllm, not openai: litellm's openai provider builds its own HTTP client
-# and does not present SSL_CERTIFICATE, while hosted_vllm goes through litellm's
-# shared client, which does. Each entry dials the consumer by the name its server
-# certificate carries, site-<x>.frontdoor.internal, mapped to its address below.
+# hosted_vllm, not openai: only litellm's shared client presents SSL_CERTIFICATE.
 cat > "$CONFIG" <<YAML
 model_list:
   - model_name: ${MODEL}
@@ -86,9 +72,7 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 
-# SSL_CERTIFICATE is the client identity, SSL_VERIFY the front door CA the
-# gateways' listener certificates are checked against. httpx carries the client certificate and
-# litellm's default aiohttp transport does not, hence DISABLE_AIOHTTP_TRANSPORT.
+# httpx presents SSL_CERTIFICATE; litellm's default aiohttp transport does not.
 podman run -d --name "$NAME" --network "$NET" -p "${PORT}:4000" \
   --add-host "site-a.frontdoor.internal:${IP_A}" \
   --add-host "site-b.frontdoor.internal:${IP_B}" \
@@ -109,7 +93,7 @@ for _ in $(seq 1 60); do
   sleep 5
 done
 
-# Mint a caller key. The master key administers; it is not what a caller uses.
+# Mint a caller key; the master key only administers.
 CALLER_KEY=$(curl -sf "http://127.0.0.1:${PORT}/key/generate" \
   -H "Authorization: Bearer ${MASTER_KEY}" \
   -H 'Content-Type: application/json' \

@@ -1,6 +1,4 @@
-# Provider gateway for site-a. Admits peers on their SPIFFE ID and forwards to the
-# local Envoy, which is where llm-d picks the pod. Its load balancer address is
-# also where peers poll this site's signals, on the operator's port 9091.
+# Provider gateway for site-a: the operator's provider file names the admitted sites and the backend.
 
 fullnameOverride: provider-gateway
 
@@ -17,18 +15,12 @@ praxisConfig:
   source: render
   render:
     role: provider
-    model: Qwen/Qwen3-0.6B
     peerTrust:
       mode: spiffe
-      spiffeIds:
-        - spiffe://grid.internal/site/site-a
-        - spiffe://grid.internal/site/site-b
-    backends:
-      - cluster: local
-        endpoints:
-          - "10.96.0.100:8081"
-        transport:
-          mode: plaintext
+    gridServing:
+      enabled: true
+      networkName: grid-llmd
+      gatewayRefName: consumer-gateway
 
 gridIdentity:
   tlsSecretName: grid-site-identity

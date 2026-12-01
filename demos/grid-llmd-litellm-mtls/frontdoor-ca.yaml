@@ -1,7 +1,5 @@
-# The front door's own CA, on the hub in a namespace of its own. It signs the
-# caller hop only: litellm's client certificate and each consumer gateway's
-# listener certificate. The Grid CA keeps to site-to-site identity, so a front
-# door certificate is never valid where a site is expected, and the other way round.
+# Front door CA on the hub, separate from the Grid CA: it signs the litellm hop only.
+
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -41,8 +39,6 @@ spec:
   ca:
     secretName: frontdoor-root-ca
 ---
-# litellm's client identity: a SPIFFE ID in the front door's trust domain, no
-# DNS name, client auth only.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -65,8 +61,6 @@ spec:
     name: frontdoor-ca
     kind: Issuer
 ---
-# Each consumer gateway's listener certificate, server auth only, under the name
-# litellm dials.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
