@@ -5,8 +5,6 @@ fullnameOverride: provider-gateway
 image:
   repository: ghcr.io/praxis-proxy/grid-gateway
   tag: v0.3.2
-  flavor: grid-gateway
-  pullPolicy: IfNotPresent
 
 grid:
   siteName: site-a

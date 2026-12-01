@@ -1,10 +1,5 @@
 # Operator for site-b: Local membership, identity delivered by up.sh.
 
-image:
-  repository: ghcr.io/praxis-proxy/grid-operator
-  tag: v0.3.2
-  pullPolicy: IfNotPresent
-
 site:
   name: site-b
 
@@ -15,17 +10,12 @@ grid:
 
 signals:
   enabled: true
-  peerIntervalSeconds: "2"
   peerEndpointPort: 9091
-  # Shares the provider gateway address, so peers arrive from node addresses.
-  maxHandshakesPerSource: 64
+  # Cluster policy puts every peer behind a node address; the chart needs this above 8.
+  maxHandshakesPerSource: 16
   service:
     type: LoadBalancer
     externalTrafficPolicy: Cluster
     annotations:
       metallb.io/loadBalancerIPs: "10.91.0.222"
       metallb.io/allow-shared-ip: provider-edge
-
-gateway:
-  serviceName: provider-gateway
-  port: "8443"

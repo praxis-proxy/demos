@@ -10,14 +10,14 @@
 <text x="295.0" y="253.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">checks the key</text>
 <rect x="215" y="272" width="160" height="26" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
 <text x="295.0" y="289.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">client certificate</text>
-<text x="295" y="322" font-family="Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#B45309" text-anchor="middle">frontdoor.internal/litellm</text>
+<text x="295" y="322" font-family="Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#B45309" text-anchor="middle">front door CA</text>
 <line x1="150" y1="264" x2="196" y2="264" stroke="#94A3B8" stroke-width="2.5" marker-end="url(#ah-grey)"/>
 <rect x="450" y="40" width="710" height="220" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
 <text x="466" y="66" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">site-a</text>
 <rect x="470" y="84" width="200" height="156" rx="6" fill="#ffffff" stroke="#CBD5E1" stroke-width="1.5"/>
 <text x="484" y="108" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A" text-anchor="start">Consumer gateway</text>
 <rect x="484" y="122" width="172" height="26" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
-<text x="570.0" y="139.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">admits litellm only</text>
+<text x="570.0" y="139.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">admits front door CA</text>
 <rect x="484" y="158" width="172" height="26" rx="6" fill="#EEF2F7" stroke="#CBD5E1" stroke-width="1"/>
 <text x="570.0" y="175.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="middle">grid_site_route</text>
 <rect x="484" y="194" width="172" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
@@ -41,7 +41,7 @@
 <rect x="470" y="334" width="200" height="156" rx="6" fill="#ffffff" stroke="#CBD5E1" stroke-width="1.5"/>
 <text x="484" y="358" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A" text-anchor="start">Consumer gateway</text>
 <rect x="484" y="372" width="172" height="26" rx="6" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1"/>
-<text x="570.0" y="389.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">admits litellm only</text>
+<text x="570.0" y="389.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#92400E" text-anchor="middle">admits front door CA</text>
 <rect x="484" y="408" width="172" height="26" rx="6" fill="#EEF2F7" stroke="#CBD5E1" stroke-width="1"/>
 <text x="570.0" y="425.5" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#0F172A" text-anchor="middle">grid_site_route</text>
 <rect x="484" y="444" width="172" height="26" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>

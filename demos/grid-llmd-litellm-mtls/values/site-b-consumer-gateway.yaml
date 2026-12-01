@@ -1,12 +1,10 @@
-# Consumer gateway for site-b: mTLS listener that admits only litellm.
+# Consumer gateway for site-b: mTLS listener that admits only front door CA certificates.
 
 fullnameOverride: consumer-gateway
 
 image:
   repository: ghcr.io/praxis-proxy/grid-gateway
   tag: v0.3.2
-  flavor: grid-gateway
-  pullPolicy: IfNotPresent
 
 grid:
   networkName: grid-llmd
@@ -20,20 +18,8 @@ praxisConfig:
       mode: client-certificate
       clientCertificate:
         caSecretName: frontdoor-ca
-        spiffeIds:
-          - spiffe://frontdoor.internal/litellm
     gridServing:
       enabled: true
-      networkName: grid-llmd
-      gatewayRefName: consumer-gateway
-      siteRoute:
-        availability: {}
-        prefixAffinity:
-          enabled: true
-          threshold: 0.8
-          exploration: 0.02
-          capacity: 16384
-          ttl_secs: 600
 
 gridIdentity:
   tlsSecretName: grid-site-identity

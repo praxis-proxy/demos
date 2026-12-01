@@ -5,9 +5,9 @@ litellm to the consumer gateway.
 
 In the plain demo the consumer gateway runs `auth.mode: none` behind litellm, and
 anything that reaches its address routes inference. Here the consumer listener
-requires a client certificate and admits one identity,
-`spiffe://frontdoor.internal/litellm`. A request without it fails the TLS
-handshake and never reaches a filter.
+requires a client certificate from a front door CA that signs nothing but the
+litellm hop. A request without one fails the TLS handshake and never reaches a
+filter.
 
 ![Two trust domains: the front door CA secures litellm to the consumer gateways, the Grid CA secures everything between sites](diagrams/trust.svg)
 
@@ -30,8 +30,8 @@ A request takes these steps:
    certificate and checks the gateway's listener certificate against the front
    door CA.
 3. The consumer gateway's listener verifies the client certificate against the
-   front door CA and requires the SPIFFE ID `spiffe://frontdoor.internal/litellm`.
-   Anything else ends at the handshake. The gateway strips the Authorization
+   front door CA. Anything else ends at the handshake, a Grid site certificate
+   included. The gateway strips the Authorization
    header.
 4. `grid_site_route` picks the site that serves the request, from the signals
    the operator pulls from each peer over Grid mTLS.
@@ -77,7 +77,7 @@ leaves:
 
 | Certificate | Names | Usage |
 |---|---|---|
-| `frontdoor-litellm` | `spiffe://frontdoor.internal/litellm` | client auth |
+| `frontdoor-litellm` | `litellm` | client auth |
 | `consumer-site-a` | `site-a.frontdoor.internal` | server auth |
 | `consumer-site-b` | `site-b.frontdoor.internal` | server auth |
 
@@ -96,8 +96,6 @@ praxisConfig:
       mode: client-certificate
       clientCertificate:
         caSecretName: frontdoor-ca
-        spiffeIds:
-          - spiffe://frontdoor.internal/litellm
 
 listenerTls:
   secretName: consumer-listener
@@ -115,12 +113,11 @@ listeners:
           key_path: "/etc/praxis/listener-tls/tls.key"
       client_ca:
         ca_path: "/etc/praxis/client-ca/ca.crt"
-      client_cert_mode: require_named
-      trusted_spiffe_ids:
-        - "spiffe://frontdoor.internal/litellm"
+      client_cert_mode: require
 ```
 
-The chart refuses the Grid CA Secrets as `caSecretName`. With the mode set, it
+The listener admits any certificate the front door CA signs, which is why that
+CA signs only this hop. The chart refuses the Grid CA Secrets as `caSecretName`. With the mode set, it
 no longer asks for `allowUnauthenticatedExposure` on the LoadBalancer Service,
 because the listener authenticates every connection itself. The gateway still
 mounts its grid identity for the hops after it.
@@ -161,31 +158,37 @@ demo network:
 probe() {
   podman run --rm --network grid-mtls-net \
     --add-host site-a.frontdoor.internal:10.91.0.203 \
+    --userns=keep-id:uid=100,gid=101 \
     -v "$PWD/litellm/certs:/certs:ro,Z" \
-    docker.io/curlimages/curl:8.11.1 -sS --cacert /certs/ca.crt "$@" \
-    https://site-a.frontdoor.internal:8080/v1/models
+    docker.io/curlimages/curl:8.11.1 -sS -o /dev/null -w '%{http_code}\n' \
+    --cacert /certs/ca.crt "$@" \
+    https://site-a.frontdoor.internal:8080/v1/chat/completions \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"Qwen/Qwen3-0.6B","messages":[{"role":"user","content":"hi"}]}'
 }
 ```
 
-With no certificate, the handshake fails:
+With no certificate, the handshake fails with `certificate required`:
 
 ```bash
 probe
 ```
 
-With litellm's certificate, the request gets through:
+With litellm's certificate, the request gets through with `200`:
 
 ```bash
 probe --cert /certs/client.pem
 ```
 
-With a site identity, which the Grid CA signed, the handshake fails too:
+With a site identity, which the Grid CA signed, the handshake fails with
+`unknown ca`:
 
 ```bash
 for k in tls.crt tls.key; do
   kubectl --context kind-grid-mtls-site-b -n grid get secret grid-site-identity \
     -o go-template="{{index .data \"$k\"}}" | base64 -d
 done > litellm/certs/site-b.pem
+chmod 600 litellm/certs/site-b.pem
 probe --cert /certs/site-b.pem
 rm litellm/certs/site-b.pem
 ```

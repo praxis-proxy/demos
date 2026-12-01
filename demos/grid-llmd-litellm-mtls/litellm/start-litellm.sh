@@ -73,7 +73,9 @@ for _ in $(seq 1 30); do
 done
 
 # httpx presents SSL_CERTIFICATE; litellm's default aiohttp transport does not.
+# The image runs as 65532; map this user to it so the 0600 key stays readable.
 podman run -d --name "$NAME" --network "$NET" -p "${PORT}:4000" \
+  --userns=keep-id:uid=65532,gid=65532 \
   --add-host "site-a.frontdoor.internal:${IP_A}" \
   --add-host "site-b.frontdoor.internal:${IP_B}" \
   -e LITELLM_MASTER_KEY="$MASTER_KEY" \

@@ -37,9 +37,6 @@ inferenceProviders:
     siteSelector:
       matchLabels:
         grid.praxis.fast/provider-site: site-a
-    accessPolicy:
-      siteSelector:
-        matchLabels: {}
     models:
       - name: Qwen/Qwen3-0.6B
         capabilities:
@@ -50,10 +47,8 @@ inferenceProviders:
       interval: 30s
       timeout: 5s
     metricsConfig:
-      path: /metrics
-      timeout: 2s
       staleMetricsSeconds: 20
-      endpoint: "http://llmd-epp-metrics.grid.svc.cluster.local:9090"
+      endpoint: "http://llmd-epp-metrics.grid.svc:9090"
       poolName: site-a
       queueCapacity: 4
       signalNames:

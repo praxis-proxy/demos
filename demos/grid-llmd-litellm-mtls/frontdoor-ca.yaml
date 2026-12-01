@@ -47,8 +47,6 @@ metadata:
 spec:
   secretName: frontdoor-litellm
   commonName: litellm
-  uris:
-    - spiffe://frontdoor.internal/litellm
   duration: 720h
   renewBefore: 240h
   privateKey:
