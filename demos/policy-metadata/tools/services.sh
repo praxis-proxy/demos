@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Start or stop a mock service.
+#
+#   tools/services.sh start|stop account|reports
+set -euo pipefail
+
+DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$DEMO_DIR"
+mkdir -p out
+
+usage() { echo "usage: $0 start|stop account|reports" >&2; exit 2; }
+
+case "${2:-}" in
+  account) port=9130 ;;
+  reports) port=9131 ;;
+  *) usage ;;
+esac
+pidfile="out/$2.pid"
+listening() { curl -s -o /dev/null "http://127.0.0.1:$port/_requests"; }
+
+case "$1" in
+  start)
+    if listening; then
+      echo "port $port is already in use" >&2
+      exit 1
+    fi
+    nohup python3 services/services.py "$2" >"out/$2.log" 2>&1 &
+    echo "$!" >"$pidfile"
+    for _ in $(seq 1 50); do
+      listening && exit 0
+      sleep 0.1
+    done
+    echo "$2 did not come up; see out/$2.log" >&2
+    exit 1
+    ;;
+  stop)
+    [ -f "$pidfile" ] || exit 0
+    pid="$(cat "$pidfile")"
+    rm -f "$pidfile"
+    kill "$pid" 2>/dev/null || exit 0
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+    ;;
+  *) usage ;;
+esac
