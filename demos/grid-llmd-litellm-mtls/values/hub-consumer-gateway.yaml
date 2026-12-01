@@ -1,4 +1,4 @@
-# Consumer gateway for site-b: mTLS listener that admits only front door CA certificates.
+# Consumer gateway on the hub: the grid's one entry, an mTLS listener that admits only front door CA certificates.
 
 fullnameOverride: consumer-gateway
 
@@ -8,7 +8,7 @@ image:
 
 grid:
   networkName: grid-llmd
-  siteName: site-b
+  siteName: hub
 
 praxisConfig:
   source: render
@@ -25,7 +25,7 @@ gridIdentity:
   tlsSecretName: grid-site-identity
   caSecretName: grid-ca
 
-# Front door CA certificate for site-b.frontdoor.internal.
+# Front door CA certificate for hub.frontdoor.internal.
 listenerTls:
   secretName: consumer-listener
 
@@ -34,7 +34,4 @@ service:
   type: LoadBalancer
   port: 8080
   annotations:
-    metallb.io/loadBalancerIPs: "10.91.0.223"
-
-podLabels:
-  grid.praxis.fast/consumer-site: site-b
+    metallb.io/loadBalancerIPs: "10.91.0.183"

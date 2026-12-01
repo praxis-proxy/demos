@@ -3,9 +3,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-CTX_A=${CTX_A:-kind-grid-mtls-site-a}
-CTX_B=${CTX_B:-kind-grid-mtls-site-b}
-HUB_CTX=${HUB_CTX:-$CTX_A}
+HUB_CTX=${HUB_CTX:-kind-grid-mtls-hub}
 NET=${NET:-grid-mtls-net}
 MODEL=${MODEL:-Qwen/Qwen3-0.6B}
 MASTER_KEY=${MASTER_KEY:-sk-master-grid-mtls}
@@ -17,14 +15,9 @@ IMAGE=${IMAGE:-ghcr.io/berriai/litellm:main-stable}
 CONFIG="$HERE/config.yaml"
 CERTS="$HERE/certs"
 
-lb_ip() {
-  kubectl --context "$1" -n grid get svc consumer-gateway \
-    -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
-}
-
-IP_A=$(lb_ip "$CTX_A")
-IP_B=$(lb_ip "$CTX_B")
-[[ -n $IP_A && -n $IP_B ]] || { echo "a consumer gateway has no load balancer address" >&2; exit 1; }
+HUB_IP=$(kubectl --context "$HUB_CTX" -n grid get svc consumer-gateway \
+  -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+[[ -n $HUB_IP ]] || { echo "the hub consumer gateway has no load balancer address" >&2; exit 1; }
 
 # httpx wants the certificate and key in one PEM.
 secret_key() {
@@ -43,17 +36,8 @@ model_list:
   - model_name: ${MODEL}
     litellm_params:
       model: hosted_vllm/${MODEL}
-      api_base: https://site-a.frontdoor.internal:8080/v1
+      api_base: https://hub.frontdoor.internal:8080/v1
       api_key: unused
-    model_info:
-      id: site-a-entry
-  - model_name: ${MODEL}
-    litellm_params:
-      model: hosted_vllm/${MODEL}
-      api_base: https://site-b.frontdoor.internal:8080/v1
-      api_key: unused
-    model_info:
-      id: site-b-entry
 
 general_settings:
   master_key: ${MASTER_KEY}
@@ -76,8 +60,7 @@ done
 # The image runs as 65532; map this user to it so the 0600 key stays readable.
 podman run -d --name "$NAME" --network "$NET" -p "${PORT}:4000" \
   --userns=keep-id:uid=65532,gid=65532 \
-  --add-host "site-a.frontdoor.internal:${IP_A}" \
-  --add-host "site-b.frontdoor.internal:${IP_B}" \
+  --add-host "hub.frontdoor.internal:${HUB_IP}" \
   -e LITELLM_MASTER_KEY="$MASTER_KEY" \
   -e LITELLM_SALT_KEY="$SALT_KEY" \
   -e DATABASE_URL="postgresql://litellm:litellm@${DB}:5432/litellm" \
@@ -102,7 +85,6 @@ CALLER_KEY=$(curl -sf "http://127.0.0.1:${PORT}/key/generate" \
   -d "{\"models\":[\"${MODEL}\"],\"key_alias\":\"grid-demo-caller-$RANDOM\"}" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])')
 
-echo "site A entry: https://site-a.frontdoor.internal:8080 (${IP_A})"
-echo "site B entry: https://site-b.frontdoor.internal:8080 (${IP_B})"
+echo "hub entry:    https://hub.frontdoor.internal:8080 (${HUB_IP})"
 echo "front door:   http://127.0.0.1:${PORT}"
 echo "caller key:   ${CALLER_KEY}"

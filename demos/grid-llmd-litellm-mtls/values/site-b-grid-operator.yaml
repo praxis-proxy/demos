@@ -10,12 +10,7 @@ grid:
 
 signals:
   enabled: true
-  peerEndpointPort: 9091
-  # Cluster policy puts every peer behind a node address; the chart needs this above 8.
-  maxHandshakesPerSource: 16
   service:
     type: LoadBalancer
-    externalTrafficPolicy: Cluster
     annotations:
-      metallb.io/loadBalancerIPs: "10.91.0.222"
-      metallb.io/allow-shared-ip: provider-edge
+      metallb.io/loadBalancerIPs: "10.91.0.224"

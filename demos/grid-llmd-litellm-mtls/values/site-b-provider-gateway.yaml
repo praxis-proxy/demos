@@ -7,6 +7,7 @@ image:
   tag: v0.3.2
 
 grid:
+  networkName: grid-llmd
   siteName: site-b
 
 praxisConfig:
@@ -17,8 +18,8 @@ praxisConfig:
       mode: spiffe
     gridServing:
       enabled: true
-      networkName: grid-llmd
-      gatewayRefName: consumer-gateway
+      # Its provider file lives under its own GridNetwork entry.
+      gatewayRefName: provider-gateway
 
 gridIdentity:
   tlsSecretName: grid-site-identity
@@ -30,7 +31,6 @@ service:
   port: 8443
   annotations:
     metallb.io/loadBalancerIPs: "10.91.0.222"
-    metallb.io/allow-shared-ip: provider-edge
 
 podLabels:
   grid.praxis.fast/provider-site: site-b

@@ -1,16 +1,15 @@
-# Site topology for site-a: the peers map is its whole view of the grid.
+# Topology for site-a: the hub is its only peer, and its provider file admits only the hub.
 
 gridNetwork:
   name: grid-llmd
   gridId: grid-llmd-1
-  region: site-a
-  zone: site-a-1
   signalTransport:
     mode: poll
   peerTrust:
     mode: spiffe
+  # The provider gateway takes its provider file from this entry; the site runs no consumer.
   consumerGateways:
-    - name: consumer-gateway
+    - name: provider-gateway
       namespace: grid
       siteName: site-a
 
@@ -20,13 +19,14 @@ grid:
 
 gridSite:
   name: site-a
-  region: site-a
-  zone: site-a-1
   providerSiteLabel: site-a
 
+# The hub presents its Grid identity on its signals listener.
 peers:
-  site-b:
-    address: 10.91.0.222:8443
+  hub:
+    address: 10.91.0.184:9091
+    signalsEndpoint:
+      address: 10.91.0.184:9091
 
 inferenceProviders:
   - name: qwen-site-a

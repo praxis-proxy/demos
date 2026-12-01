@@ -1,4 +1,4 @@
-# Grid CA on the hub: cert-manager issues one identity per site; up.sh delivers them.
+# Grid CA on the hub: cert-manager issues one identity per cluster; up.sh delivers them.
 
 mode: external
 
@@ -8,6 +8,8 @@ grid:
 
 external:
   sites:
+    hub:
+      secretName: grid-hub
     site-a:
       secretName: grid-site-a
     site-b:

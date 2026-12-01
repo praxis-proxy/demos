@@ -62,35 +62,13 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: consumer-site-a
+  name: consumer-hub
   namespace: frontdoor-ca
 spec:
-  secretName: consumer-site-a
-  commonName: site-a.frontdoor.internal
+  secretName: consumer-hub
+  commonName: hub.frontdoor.internal
   dnsNames:
-    - site-a.frontdoor.internal
-  duration: 720h
-  renewBefore: 240h
-  privateKey:
-    algorithm: ECDSA
-    size: 256
-    encoding: PKCS8
-    rotationPolicy: Always
-  usages: [digital signature, server auth]
-  issuerRef:
-    name: frontdoor-ca
-    kind: Issuer
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: consumer-site-b
-  namespace: frontdoor-ca
-spec:
-  secretName: consumer-site-b
-  commonName: site-b.frontdoor.internal
-  dnsNames:
-    - site-b.frontdoor.internal
+    - hub.frontdoor.internal
   duration: 720h
   renewBefore: 240h
   privateKey:
