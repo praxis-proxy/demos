@@ -1,3 +1,2 @@
-litellm/config.yaml
 litellm/certs/
 *.token

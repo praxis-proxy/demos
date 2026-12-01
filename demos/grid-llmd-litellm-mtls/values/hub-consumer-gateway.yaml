@@ -17,7 +17,8 @@ praxisConfig:
     auth:
       mode: client-certificate
       clientCertificate:
-        caSecretName: frontdoor-ca
+        # The listener Secret's ca.crt is the front door CA, issued in place by cert-manager.
+        caSecretName: consumer-listener
     gridServing:
       enabled: true
 
@@ -25,7 +26,6 @@ gridIdentity:
   tlsSecretName: grid-site-identity
   caSecretName: grid-ca
 
-# Front door CA certificate for hub.frontdoor.internal.
 listenerTls:
   secretName: consumer-listener
 

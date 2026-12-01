@@ -17,7 +17,7 @@ Three kind clusters:
 
 | Cluster | Runs |
 |---|---|
-| hub | cert-manager with both CAs, the operator, and the consumer gateway |
+| hub | litellm, cert-manager with both CAs, the operator, and the consumer gateway |
 | site-a, site-b | the operator, a provider gateway, and llm-d with its own serving gateway |
 
 Two CAs run on the hub, each for one kind of hop. Neither one's certificates are
@@ -25,14 +25,14 @@ valid where the other's are expected.
 
 | CA | Issues | Secures |
 |---|---|---|
-| Front door CA | litellm's client certificate, the hub consumer's listener certificate | litellm to the hub |
+| Front door CA | litellm's client certificate, the consumer's listener certificate | litellm to the consumer gateway |
 | Grid CA | one identity each for the hub and the sites | the hub to a site, and the signals pull |
 
 A request takes these steps:
 
 1. The caller sends a virtual key to litellm, which checks it against its key
    store. This is the only place a caller credential is checked.
-2. litellm opens mTLS to the hub's consumer gateway at `hub.frontdoor.internal`.
+2. litellm opens mTLS to the consumer gateway at `consumer-gateway.grid.svc`.
    It presents its front door certificate and checks the listener's certificate
    against the front door CA.
 3. The consumer gateway's listener verifies the client certificate against the
@@ -56,41 +56,43 @@ copies each to its cluster.
 
 ## Prerequisites
 
-kubectl, helm, kind, podman, and a grid checkout whose `praxis-gateway` chart has
-`auth.mode: client-certificate`: grid `main` at 34945509 or later, until a
-release after v0.3.2 carries it. The images are Grid v0.3.2.
+kubectl, helm, kind, podman and git. The hub's consumer gateway needs the
+`praxis-gateway` chart's `auth.mode: client-certificate`, which grid added in
+34945509, after v0.3.2. Grid v0.3.3 and later carry it. The images are Grid
+v0.3.2.
 
 The clusters, network and addresses (`grid-mtls-*`, `grid-mtls-net`,
 `10.91.0.0/24`) are separate from the plain demo, so both can run at once.
 
 ## Install
 
-The grid charts come from a checkout pinned to the commit that added the
-client-certificate mode:
-
 ```bash
-git clone https://github.com/praxis-proxy/grid.git ~/grid
-git -C ~/grid checkout 34945509
-GRID_REPO=~/grid ./up.sh
+./up.sh
 ./litellm/start-litellm.sh
 ```
+
+`up.sh` clones grid into `~/.cache/grid-llmd-litellm-mtls/grid` and checks out
+`GRID_REF`, 34945509 by default, for its charts. Set `GRID_REF` to a later
+commit or release, `GRID_REF=v0.3.3` for example, or point `GRID_REPO` at your
+own checkout. Either way `up.sh` stops before it creates anything when the
+checkout lacks 34945509.
 
 kind on rootless podman needs delegated cgroups. Without `Delegate=yes` set for
 the user service, run `up.sh` inside a delegated scope:
 
 ```bash
-GRID_REPO=~/grid systemd-run --user --scope -p Delegate=yes -- ./up.sh
+systemd-run --user --scope -p Delegate=yes -- ./up.sh
 ```
 
-**The front door CA.** [`frontdoor-ca.yaml`](frontdoor-ca.yaml) creates it on the
-hub in its own namespace, `frontdoor-ca`, apart from the Grid CA key in
-`grid-enrollment`. A self-signed Issuer roots it, and a CA Issuer signs two
-leaves:
+**The front door CA.** [`frontdoor-ca.yaml`](frontdoor-ca.yaml) roots it with a
+self-signed ClusterIssuer and serves it as the `frontdoor-ca` ClusterIssuer,
+whose key lives in the `cert-manager` namespace. It issues two certificates
+straight into the namespaces that use them, so nothing is copied:
 
-| Certificate | Names | Usage |
-|---|---|---|
-| `frontdoor-litellm` | `litellm` | client auth |
-| `consumer-hub` | `hub.frontdoor.internal` | server auth |
+| Certificate | Namespace | Names | Usage |
+|---|---|---|---|
+| `litellm-client` | `litellm` | `litellm` | client auth |
+| `consumer-listener` | `grid` | `consumer-gateway.grid.svc`, `hub.frontdoor.internal` | server auth |
 
 **The serving sites.** A site runs no consumer, so its GridNetwork lists the
 provider gateway under `consumerGateways`. That entry is where the operator
@@ -108,7 +110,7 @@ praxisConfig:
     auth:
       mode: client-certificate
       clientCertificate:
-        caSecretName: frontdoor-ca
+        caSecretName: consumer-listener
 
 listenerTls:
   secretName: consumer-listener
@@ -129,33 +131,38 @@ listeners:
       client_cert_mode: require
 ```
 
-The listener admits any certificate the front door CA signs, which is why that
-CA signs only this hop. The chart refuses the Grid CA Secrets as `caSecretName`.
+The listener Secret's `ca.crt` is the front door CA that issued it, so the
+consumer checks callers against it with no separate bundle. The listener admits
+any certificate the front door CA signs, which is why that CA signs only this
+hop. The chart refuses the Grid CA Secrets as `caSecretName`.
 With the mode set, it no longer asks for `allowUnauthenticatedExposure` on the
 LoadBalancer Service, because the listener authenticates every connection
 itself. The gateway still mounts its Grid identity for the hop to the sites.
 
 ## The front door
 
-`start-litellm.sh` reads litellm's certificate and the front door CA from the
-hub Secret `frontdoor-litellm` into `litellm/certs/`, which git ignores, and
-mounts them into the container. Three settings make litellm present it:
+litellm and its Postgres run in the hub's `litellm` namespace
+([`litellm/litellm.yaml`](litellm/litellm.yaml)). `start-litellm.sh` creates the
+key Secret, applies the manifests and mints a caller key. The pod mounts the
+`litellm-client` Secret, and three settings make litellm present it:
 
 | Setting | Why |
 |---|---|
-| `SSL_CERTIFICATE=/certs/client.pem` | the client certificate and key, one PEM |
+| `SSL_CERTIFICATE=/certs/tls-combined.pem` | the certificate and key in one PEM, which cert-manager writes as `tls-combined.pem` |
 | `SSL_VERIFY=/certs/ca.crt` | the front door CA, which signs the consumer listener |
 | `DISABLE_AIOHTTP_TRANSPORT=True` | the default aiohttp transport does not carry a client certificate; httpx does |
 
 The model entry uses `hosted_vllm/`, not `openai/`. litellm's openai provider
 builds its own HTTP client and does not present `SSL_CERTIFICATE`, while
 `hosted_vllm` goes through litellm's shared client, which does. The entry dials
-`https://hub.frontdoor.internal:8080/v1`, and `--add-host` maps the name to the
-hub consumer's load balancer address.
+`https://consumer-gateway.grid.svc:8080/v1`.
 
 ## Verify
 
+The podman network is not reachable from the host, so forward litellm's port:
+
 ```bash
+kubectl --context kind-grid-mtls-hub -n litellm port-forward service/litellm 4000:4000 &
 curl -si http://127.0.0.1:4000/v1/chat/completions \
   -H "Authorization: Bearer $CALLER_KEY" \
   -H 'Content-Type: application/json' \
@@ -167,15 +174,23 @@ litellm returns the upstream headers prefixed `llm_provider-`.
 `llm_provider-via` shows two `1.1 praxis` hops: the hub consumer and the site's
 provider gateway.
 
-The rest checks that nothing else gets in. Each runs curl in a container on the
-demo network:
+The rest checks that nothing else gets in, from outside the hub. Take the front
+door CA and litellm's certificate from the hub, then run curl in a container on
+the demo network:
 
 ```bash
+CERTS=$(mktemp -d)
+kubectl --context kind-grid-mtls-hub -n litellm get secret litellm-client \
+  -o go-template='{{index .data "ca.crt"}}' | base64 -d > "$CERTS/ca.crt"
+kubectl --context kind-grid-mtls-hub -n litellm get secret litellm-client \
+  -o go-template='{{index .data "tls-combined.pem"}}' | base64 -d > "$CERTS/client.pem"
+chmod 600 "$CERTS/client.pem"
+
 probe() {
   podman run --rm --network grid-mtls-net \
     --add-host hub.frontdoor.internal:10.91.0.183 \
     --userns=keep-id:uid=100,gid=101 \
-    -v "$PWD/litellm/certs:/certs:ro,Z" \
+    -v "$CERTS:/certs:ro,Z" \
     docker.io/curlimages/curl:8.11.1 -sS -o /dev/null -w '%{http_code}\n' \
     --cacert /certs/ca.crt "$@" \
     https://hub.frontdoor.internal:8080/v1/chat/completions \
@@ -203,18 +218,22 @@ With a site identity, which the Grid CA signed, the handshake fails with
 for k in tls.crt tls.key; do
   kubectl --context kind-grid-mtls-site-b -n grid get secret grid-site-identity \
     -o go-template="{{index .data \"$k\"}}" | base64 -d
-done > litellm/certs/site-b.pem
-chmod 600 litellm/certs/site-b.pem
+done > "$CERTS/site-b.pem"
+chmod 600 "$CERTS/site-b.pem"
 probe --cert /certs/site-b.pem
-rm litellm/certs/site-b.pem
+rm -rf "$CERTS"
 ```
 
 ## Renewal
 
 The front door certificates last 30 days, and cert-manager renews them 10 days
-before expiry. Renewal rewrites the hub Secrets only. Run `up.sh` again to copy
-the listener certificate into the hub's `grid` namespace, and
-`start-litellm.sh` to copy litellm's and restart it.
+before expiry, in place. The consumer gateway watches its listener certificate
+and CA files and reloads them. litellm reads its certificate when it starts, so
+restart it after a renewal:
+
+```bash
+kubectl --context kind-grid-mtls-hub -n litellm rollout restart deployment/litellm
+```
 
 ## Addresses
 
@@ -228,6 +247,5 @@ the listener certificate into the hub's `grid` namespace, and
 
 ```bash
 for c in hub site-a site-b; do kind delete cluster --name "grid-mtls-$c"; done
-podman rm -f litellm-mtls-frontdoor litellm-mtls-db && podman network rm grid-mtls-net
-rm -rf litellm/certs
+podman network rm grid-mtls-net
 ```

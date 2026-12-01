@@ -1,15 +1,9 @@
 # Front door CA on the hub, separate from the Grid CA: it signs the litellm hop only.
-
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: frontdoor-ca
----
+# A ClusterIssuer reads its CA from cert-manager's namespace, so the key lives there.
 apiVersion: cert-manager.io/v1
-kind: Issuer
+kind: ClusterIssuer
 metadata:
   name: frontdoor-selfsigned
-  namespace: frontdoor-ca
 spec:
   selfSigned: {}
 ---
@@ -17,7 +11,7 @@ apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: frontdoor-root-ca
-  namespace: frontdoor-ca
+  namespace: cert-manager
 spec:
   isCA: true
   commonName: frontdoor-root-ca
@@ -28,24 +22,29 @@ spec:
     size: 256
   issuerRef:
     name: frontdoor-selfsigned
-    kind: Issuer
+    kind: ClusterIssuer
 ---
 apiVersion: cert-manager.io/v1
-kind: Issuer
+kind: ClusterIssuer
 metadata:
   name: frontdoor-ca
-  namespace: frontdoor-ca
 spec:
   ca:
     secretName: frontdoor-root-ca
 ---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: litellm
+---
+# litellm's client certificate, also written as one PEM for httpx.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: frontdoor-litellm
-  namespace: frontdoor-ca
+  name: litellm-client
+  namespace: litellm
 spec:
-  secretName: frontdoor-litellm
+  secretName: litellm-client
   commonName: litellm
   duration: 720h
   renewBefore: 240h
@@ -55,19 +54,23 @@ spec:
     encoding: PKCS8
     rotationPolicy: Always
   usages: [digital signature, client auth]
+  additionalOutputFormats:
+    - type: CombinedPEM
   issuerRef:
     name: frontdoor-ca
-    kind: Issuer
+    kind: ClusterIssuer
 ---
+# The consumer's listener certificate; its ca.crt is the CA the consumer checks callers against.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: consumer-hub
-  namespace: frontdoor-ca
+  name: consumer-listener
+  namespace: grid
 spec:
-  secretName: consumer-hub
-  commonName: hub.frontdoor.internal
+  secretName: consumer-listener
+  commonName: consumer-gateway.grid.svc
   dnsNames:
+    - consumer-gateway.grid.svc
     - hub.frontdoor.internal
   duration: 720h
   renewBefore: 240h
@@ -79,4 +82,4 @@ spec:
   usages: [digital signature, server auth]
   issuerRef:
     name: frontdoor-ca
-    kind: Issuer
+    kind: ClusterIssuer

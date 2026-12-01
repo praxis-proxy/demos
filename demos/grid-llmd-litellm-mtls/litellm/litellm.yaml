@@ -1,0 +1,110 @@
+# litellm on the hub: callers present a virtual key, litellm presents its front door certificate.
+# The litellm-keys Secret (master and salt key) is created by start-litellm.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm-db
+  namespace: litellm
+spec:
+  selector:
+    matchLabels: {app: litellm-db}
+  template:
+    metadata:
+      labels: {app: litellm-db}
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:16-alpine
+          env:
+            - {name: POSTGRES_USER, value: litellm}
+            - {name: POSTGRES_PASSWORD, value: litellm}
+            - {name: POSTGRES_DB, value: litellm}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, litellm]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm-db
+  namespace: litellm
+spec:
+  selector: {app: litellm-db}
+  ports:
+    - port: 5432
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  namespace: litellm
+data:
+  # hosted_vllm, not openai: only litellm's shared client presents SSL_CERTIFICATE.
+  config.yaml: |
+    model_list:
+      - model_name: Qwen/Qwen3-0.6B
+        litellm_params:
+          model: hosted_vllm/Qwen/Qwen3-0.6B
+          api_base: https://consumer-gateway.grid.svc:8080/v1
+          api_key: unused
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+    litellm_settings:
+      drop_params: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: litellm
+spec:
+  selector:
+    matchLabels: {app: litellm}
+  template:
+    metadata:
+      labels: {app: litellm}
+    spec:
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: litellm
+          image: ghcr.io/berriai/litellm:main-stable
+          args: [--config, /app/config.yaml, --port, "4000"]
+          env:
+            - name: LITELLM_MASTER_KEY
+              valueFrom: {secretKeyRef: {name: litellm-keys, key: master}}
+            - name: LITELLM_SALT_KEY
+              valueFrom: {secretKeyRef: {name: litellm-keys, key: salt}}
+            - {name: DATABASE_URL, value: "postgresql://litellm:litellm@litellm-db:5432/litellm"}
+            # httpx presents SSL_CERTIFICATE; litellm's default aiohttp transport does not.
+            - {name: SSL_CERTIFICATE, value: /certs/tls-combined.pem}
+            - {name: SSL_VERIFY, value: /certs/ca.crt}
+            - {name: DISABLE_AIOHTTP_TRANSPORT, value: "True"}
+          ports:
+            - containerPort: 4000
+          readinessProbe:
+            httpGet: {path: /health/readiness, port: 4000}
+            periodSeconds: 5
+            failureThreshold: 60
+          volumeMounts:
+            - {name: config, mountPath: /app/config.yaml, subPath: config.yaml}
+            - {name: certs, mountPath: /certs, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: litellm-config}
+        - name: certs
+          secret:
+            secretName: litellm-client
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: litellm
+spec:
+  selector: {app: litellm}
+  ports:
+    - port: 4000

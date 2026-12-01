@@ -4,7 +4,17 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 LLMD_CHART="$HERE/../grid-llmd-litellm/charts/llmd-site"
-GRID_REPO=${GRID_REPO:?path to a praxis-proxy/grid checkout at the release being installed}
+# The grid commit that added the consumer's client-certificate mode; any later ref works.
+GRID_PIN=34945509
+GRID_REF=${GRID_REF:-$GRID_PIN}
+if [[ -z ${GRID_REPO:-} ]]; then
+  GRID_REPO="${XDG_CACHE_HOME:-$HOME/.cache}/grid-llmd-litellm-mtls/grid"
+  [[ -d $GRID_REPO/.git ]] || git clone -q https://github.com/praxis-proxy/grid.git "$GRID_REPO"
+  git -C "$GRID_REPO" fetch -q origin "$GRID_REF" 2>/dev/null || git -C "$GRID_REPO" fetch -q origin
+  git -C "$GRID_REPO" checkout -q --detach "$GRID_REF" 2>/dev/null || git -C "$GRID_REPO" checkout -q --detach FETCH_HEAD
+fi
+git -C "$GRID_REPO" merge-base --is-ancestor "$GRID_PIN" HEAD 2>/dev/null \
+  || { echo "$GRID_REPO lacks grid $GRID_PIN, the consumer client-certificate mode; use grid v0.3.3 or later" >&2; exit 1; }
 CHARTS="$GRID_REPO/charts"
 NET=${NET:-grid-mtls-net}
 SUBNET=${SUBNET:-10.91.0.0/24}
@@ -103,7 +113,9 @@ done
 
 echo "== the front door CA, on the hub =="
 k "$HUB" apply -f "$HERE/frontdoor-ca.yaml" >/dev/null
-k "$HUB" -n frontdoor-ca wait --for=condition=Ready certificate --all --timeout=180s >/dev/null
+for cert in cert-manager/frontdoor-root-ca litellm/litellm-client grid/consumer-listener; do
+  k "$HUB" -n "${cert%%/*}" wait --for=condition=Ready "certificate/${cert##*/}" --timeout=180s >/dev/null
+done
 
 echo "== an operator and the topology per cluster =="
 # The identity and the Grid CA; in a fleet an ACM or OCM policy delivers these.
@@ -125,8 +137,6 @@ for s in $SERVING; do
 done
 
 echo "== the consumer gateway on the hub =="
-copy_tls "$HUB" frontdoor-ca consumer-hub "$HUB" grid consumer-listener
-copy_ca "$HUB" frontdoor-ca frontdoor-litellm "$HUB" grid frontdoor-ca
 h "$HUB" upgrade --install consumer-gateway "$CHARTS/praxis-gateway" -n grid \
   --values "$HERE/values/hub-consumer-gateway.yaml" --wait --timeout 300s >/dev/null
 
