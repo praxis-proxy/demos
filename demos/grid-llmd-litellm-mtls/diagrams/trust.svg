@@ -92,11 +92,7 @@
 <line x1="900" y1="542" x2="900" y2="524" stroke="#6366F1" stroke-width="2" marker-end="url(#ah-orc)"/>
 <line x1="740" y1="140" x2="822" y2="130" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#ah-blue)"/>
 <line x1="740" y1="226" x2="822" y2="430" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#ah-blue)"/>
-<line x1="740" y1="316" x2="822" y2="270" stroke="#3B82F6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah-blue)"/>
-<line x1="740" y1="350" x2="822" y2="570" stroke="#3B82F6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah-blue)"/>
-<text x="826" y="328" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1D4ED8" text-anchor="start">grid mTLS:</text>
-<line x1="904" y1="324" x2="928" y2="324" stroke="#3B82F6" stroke-width="2.5"/>
-<text x="934" y="328" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1D4ED8" text-anchor="start">requests</text>
-<line x1="1006" y1="324" x2="1030" y2="324" stroke="#3B82F6" stroke-width="2" stroke-dasharray="5 4"/>
-<text x="1036" y="328" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1D4ED8" text-anchor="start">signals pull</text>
+<line x1="740" y1="316" x2="822" y2="270" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#ah-blue)"/>
+<line x1="740" y1="350" x2="822" y2="570" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#ah-blue)"/>
+<text x="826" y="328" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1D4ED8" text-anchor="start">mTLS</text>
 </svg>
