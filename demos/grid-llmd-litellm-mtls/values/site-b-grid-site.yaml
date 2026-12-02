@@ -1,0 +1,57 @@
+# Topology for site-b: the hub is its only peer, and its provider file admits only the hub.
+
+gridNetwork:
+  name: grid-llmd
+  gridId: grid-llmd-1
+  signalTransport:
+    mode: poll
+  peerTrust:
+    mode: spiffe
+  # The provider gateway takes its provider file from this entry; the site runs no consumer.
+  consumerGateways:
+    - name: provider-gateway
+      namespace: grid
+      siteName: site-b
+
+grid:
+  membership:
+    source: Local
+
+gridSite:
+  name: site-b
+  providerSiteLabel: site-b
+
+# The hub presents its Grid identity on its signals listener.
+peers:
+  hub:
+    address: 10.91.0.184:9091
+    signalsEndpoint:
+      address: 10.91.0.184:9091
+
+inferenceProviders:
+  - name: qwen-site-b
+    gridNetworkRef: grid-llmd
+    providerKind: llm-d-inference-sim
+    backendKind: local
+    endpoint: "http://10.96.0.100:8081"
+    siteSelector:
+      matchLabels:
+        grid.praxis.fast/provider-site: site-b
+    models:
+      - name: Qwen/Qwen3-0.6B
+        capabilities:
+          - text_generation
+        contextWindow: 4096
+    healthCheck:
+      path: /health
+      interval: 30s
+      timeout: 5s
+    metricsConfig:
+      staleMetricsSeconds: 20
+      endpoint: "http://llmd-epp-metrics.grid.svc:9090"
+      poolName: site-b
+      queueCapacity: 4
+      signalNames:
+        kvCacheUtilization: llm_d_epp_average_kv_cache_utilization
+        queueDepth: llm_d_epp_average_queue_size
+        healthy: llm_d_epp_ready_endpoints

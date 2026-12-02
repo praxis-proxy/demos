@@ -1,0 +1,19 @@
+# Operator for hub: Local membership, identity delivered by up.sh.
+
+site:
+  name: hub
+
+grid:
+  membership:
+    source: Local
+  peerTrust: spiffe
+
+signals:
+  enabled: true
+  service:
+    type: LoadBalancer
+    annotations:
+      metallb.io/loadBalancerIPs: "10.91.0.184"
+
+gateway:
+  serviceName: consumer-gateway

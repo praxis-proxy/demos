@@ -186,7 +186,7 @@ data:
                   - endpoint:
                       address:
                         socket_address:
-                          address: llmd-epp.{{ .Release.Namespace }}.svc.cluster.local
+                          address: llmd-epp.{{ .Release.Namespace }}.svc.cluster.local.
                           port_value: {{ .Values.endpointPicker.grpcPort }}
                     load_balancing_weight: 1
 ---

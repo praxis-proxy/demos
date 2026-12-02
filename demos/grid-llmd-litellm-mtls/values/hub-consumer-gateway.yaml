@@ -1,0 +1,46 @@
+# Consumer gateway on the hub: the grid's one entry, an mTLS listener that admits only front door CA certificates.
+
+fullnameOverride: consumer-gateway
+
+image:
+  repository: ghcr.io/praxis-proxy/grid-gateway
+  tag: v0.3.2
+
+grid:
+  networkName: grid-llmd
+  siteName: hub
+
+praxisConfig:
+  source: render
+  render:
+    role: consumer
+    auth:
+      mode: client-certificate
+      clientCertificate:
+        # The listener Secret's ca.crt is the front door CA, issued in place by cert-manager.
+        caSecretName: consumer-listener
+    bodyLimits:
+      maxResponseBytes: 67108864
+    gridServing:
+      enabled: true
+      siteRoute:
+        prefixAffinity:
+          enabled: true
+          threshold: 0.8
+          exploration: 0
+          capacity: 1048576
+          ttl_secs: 600
+
+gridIdentity:
+  tlsSecretName: grid-site-identity
+  caSecretName: grid-ca
+
+listenerTls:
+  secretName: consumer-listener
+
+service:
+  enabled: true
+  type: LoadBalancer
+  port: 8080
+  annotations:
+    metallb.io/loadBalancerIPs: "10.91.0.183"

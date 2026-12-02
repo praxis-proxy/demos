@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Praxis gateway for the policy-metadata demo.
+#
+# The stock Praxis server, with the policy engine taken from praxis-proxy/policy
+# main. `metadata/http` is merged there but not in a published release, and
+# Praxis main depends on praxis-policy 0.7.0 from crates.io. `[patch.crates-io]`
+# swaps every engine crate for one pinned commit, so the graph holds a single
+# copy of the engine. No Praxis source changes are needed.
+#
+# A patch applies only while the pinned commit carries the version Praxis asks
+# for. Once Praxis depends on a release that includes `metadata/http`, use the
+# published crates and delete the patch section.
+
+[package]
+name = "policy-metadata-gateway"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+praxis = { package = "praxis-proxy", git = "https://github.com/praxis-proxy/praxis", rev = "6116247b486f29baaebcedd80cc809fb65c6b05c" }
+praxis-core = { package = "praxis-proxy-core", git = "https://github.com/praxis-proxy/praxis", rev = "6116247b486f29baaebcedd80cc809fb65c6b05c" }
+
+[patch.crates-io]
+praxis-policy = { git = "https://github.com/praxis-proxy/policy", rev = "0f0318a9c9da13cf94d78a7145d6397b0dc1dfdc" }
+praxis-policy-core = { git = "https://github.com/praxis-proxy/policy", rev = "0f0318a9c9da13cf94d78a7145d6397b0dc1dfdc" }
+praxis-policy-orchestration = { git = "https://github.com/praxis-proxy/policy", rev = "0f0318a9c9da13cf94d78a7145d6397b0dc1dfdc" }
+praxis-policy-apl-core = { git = "https://github.com/praxis-proxy/policy", rev = "0f0318a9c9da13cf94d78a7145d6397b0dc1dfdc" }
+praxis-policy-apl-cmf = { git = "https://github.com/praxis-proxy/policy", rev = "0f0318a9c9da13cf94d78a7145d6397b0dc1dfdc" }
+praxis-policy-apl-runtime = { git = "https://github.com/praxis-proxy/policy", rev = "0f0318a9c9da13cf94d78a7145d6397b0dc1dfdc" }
+praxis-policy-builtins = { git = "https://github.com/praxis-proxy/policy", rev = "0f0318a9c9da13cf94d78a7145d6397b0dc1dfdc" }

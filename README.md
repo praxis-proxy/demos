@@ -15,6 +15,7 @@ See also [experimental builds](https://github.com/praxis-proxy/experimental).
 | [authpolicy-transpiler](demos/authpolicy-transpiler/) | Offline CLI that transpiles a Kuadrant `AuthPolicy` into Praxis policy config (a `policy`-filter block plus a Praxis Policy Engine policy document), with a coverage report showing what maps to CEL and what is out of scope. |
 | [policy-engine](demos/policy-engine/) | Identity-aware policy enforcement on MCP tool calls with Cedar, CEL, or OPA/Rego: user and workload authentication, scoped token delegation, trusted identity headers, human approval, data redaction, PII blocking, and session taint controls. An optional SPIRE layer demonstrates node and workload attestation. |
 | [policy-engine-audit](demos/policy-engine-audit/) | Audit trail for the policy engine: every allow, deny or redact leaves the gateway as a signed, hash-chained OCSF record through the `ocsf-audit` sink, and an independent append-only ledger receipts each one. Live HR-copilot chat with a prompt-injection beat, plus tamper and restart proofs. |
+| [policy-metadata](demos/policy-metadata/) | External metadata in policy decisions: the policy engine fetches an account's live standing over HTTP with the builtin `metadata/http` source and decides on it with predicates and CEL. Covers caching, a mid-session suspension, and fail-closed behavior when the source is slow, down, or refused. |
 | [ppe-vault-delegation](demos/ppe-vault-delegation/) | Per-user GitHub credential delegation through Praxis AI and PPE using a self-hosted Vault Community dev server. |
 | [openai-responses-stateless](demos/openai-responses-stateless/) | Stateless passthrough for OpenAI `/v1/responses` with `store: false`. Praxis classifies the request, detects stateless mode, and proxies directly to vLLM — no buffering, no persistence, no transformation. |
 | [openai-responses-codex-passthrough](demos/openai-responses-codex-passthrough/) | Live Codex CLI passthrough to the OpenAI Responses API. Demonstrates model alias rewriting, default injection, effective-model headers, SSE, and a Codex-owned tool loop. Run the [all-in-one narrated demo](demos/openai-responses-codex-passthrough/README.md#all-in-one-recommended) or each [step individually](demos/openai-responses-codex-passthrough/README.md#step-by-step-multi-terminal). |
@@ -44,6 +45,7 @@ runtime assertions. Each demo requires a local
 | [grid-llmd-pool-metrics](demos/grid-llmd-pool-metrics/) | EPP telemetry, Grid scoring, A-to-B-to-A capacity failover |
 | [grid-combined-site](demos/grid-combined-site/) | Consumer and secured provider roles colocated at each site |
 | [grid-llmd-litellm](demos/grid-llmd-litellm/) | Enrolled two-site grid over llm-d, routed by grid_site_route, behind a litellm front door that owns caller auth |
+| [grid-llmd-litellm-mtls](demos/grid-llmd-litellm-mtls/) | A litellm front door over mTLS to one hub, which routes to two llm-d sites; a separate front door CA keeps callers out of the Grid CA |
 
 ## Grid Labs and Guides
 
