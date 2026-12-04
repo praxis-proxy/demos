@@ -129,11 +129,13 @@ plugins:
         - { kind: credit_card }
       mode: deny
 
-  # Emit JSON audit records for tool calls.
+  # Emit JSON audit records for tool, prompt and resource calls.
   - name: audit-log
     kind: audit/logger
     hooks:
       - cmf.tool_pre_invoke
+      - cmf.prompt_pre_invoke
+      - cmf.resource_pre_fetch
     mode: sequential
     # Run last to record the decision and delegated tokens.
     on_error: ignore  # observation failures don't halt traffic
@@ -188,6 +190,8 @@ plugins:
       scope: openid
       approver_claim: preferred_username
       default_requested_expiry_seconds: 120
+      store:
+        kind: memory
 
 global:
   authentication:
@@ -266,6 +270,10 @@ routes:
         - "delegate(workday-oauth, target: workday-api, audience: workday-api, permissions: [read_compensation])"
         - "taint(secret, session)"
         - "run(audit-log)"
+      post_invocation:
+        - when: "result != ''"
+          do:
+            - "taint(pii_tool, session)"
     args:
       ssn: "str | redact(!perm.view_ssn)"
     result:
@@ -290,6 +298,9 @@ routes:
         - "run(audit-log)"
         - "run(pii-scan)"
         - "security.labels contains \"secret\": deny('external email blocked: this session accessed secret data', 'session_tainted_secret')"
+        - "security.labels contains \"pii_tool\": deny('external email blocked: tool response contained PII', 'session_tainted_pii_tool')"
+        - "security.labels contains \"pii_resource\": deny('external email blocked: resource response contained PII', 'session_tainted_pii_resource')"
+        - "security.labels contains \"pii_prompt\": deny('external email blocked: prompt response contained PII', 'session_tainted_pii_prompt')"
 
   # Adjustments over $10K require manager approval, scoped to the requested amount.
   - tool: adjust_compensation
@@ -319,4 +330,49 @@ routes:
       pre_invocation:
         - "delegate(workday-oauth, target: workday-api, audience: workday-api, permissions: [read_compensation], subject: caller_workload)"
         - "!delegation.granted: deny"
+        - "run(audit-log)"
+
+  # ----------------------------------------------------------------
+  # Prompt routes — MCP prompts/get dispatches here.
+  # ----------------------------------------------------------------
+  - prompt: summarize-report
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "run(audit-log)"
+      post_invocation:
+        - when: "result != ''"
+          do:
+            - "taint(pii_prompt, session)"
+    args:
+      ssn: "str | redact(!perm.view_ssn)"
+    result:
+      content: "str | redact(!perm.view_ssn)"
+
+  # ----------------------------------------------------------------
+  # Resource routes — MCP resources/read dispatches here.
+  # ----------------------------------------------------------------
+  - resource: "hr://employees/compensation"
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "taint(secret, session)"
+        - "run(audit-log)"
+      post_invocation:
+        - when: "result != ''"
+          do:
+            - "taint(pii_resource, session)"
+    result:
+      content: "str | redact(!perm.view_ssn)"
+
+  # Pre-fetch field rule on the resource request (scenario 25).
+  # require(role.hr) is the control: it reads identity, not the message.
+  # The args.uri rule reads the ResourceRef the host puts on the request,
+  # which PPE projects as args (issue 75), so every HR read of this URI is
+  # denied with resource_uri_blocked.
+  - resource: "hr://employees/directory"
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "args.uri == 'hr://employees/directory': deny('employee directory is blocked by URI rule', 'resource_uri_blocked')"
         - "run(audit-log)"

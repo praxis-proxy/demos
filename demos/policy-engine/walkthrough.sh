@@ -214,6 +214,115 @@ beat "The scenario prints that emitted audit record inline below the response."
 pause
 bash scenarios/07-bob-pii-deny.sh
 
+# ----- PROMPTS & RESOURCES (Scenarios 15–17) ------------------------------
+
+banner "PROMPTS & RESOURCES — prompt: and resource: routes"
+
+beat "Scenario 15 — Bob (HR) retrieves the summarize-report prompt."
+beat "Expected: HTTP 200 + messages array with the compensation report template."
+beat "The prompt: route runs require(role.hr) → run(audit-log). Same policy"
+beat "pipeline as tool: routes, different CMF hook (cmf.prompt_pre_invoke)."
+pause
+bash scenarios/15-prompt-allow.sh
+pause
+
+beat "Scenario 16 — Alice (engineer) tries the same prompt."
+beat "Expected: HTTP 200 + JSON-RPC error -32001."
+beat "          data.violation = routes.prompt:summarize-report.pre_invocation[0]"
+beat "Same deny semantics as tool denials. MCP server never sees it."
+pause
+bash scenarios/16-prompt-deny.sh
+pause
+
+beat "Scenario 17 — Bob reads the hr://employees/compensation resource."
+beat "Expected: HTTP 200 + contents array with full employee data."
+beat "The resource: route runs require(role.hr) → taint(secret, session)"
+beat "→ run(audit-log). The taint fires here so scenario 20 can test"
+beat "cross-primitive data-flow control."
+pause
+bash scenarios/17-resource-allow.sh
+pause
+
+# ----- REDACTION (Scenarios 18, 19, 21) -----------------------------------
+
+banner "REDACTION — result: and args: on prompt and resource routes"
+
+beat "Scenario 18 — Eve (HR, no view_ssn) reads the compensation resource."
+beat "Expected: the result: redact(!perm.view_ssn) rule replaces the text"
+beat "with [REDACTED]. Praxis builds a Resource part from the response,"
+beat "PPE projects it as result.content, and the change is written back."
+pause
+bash scenarios/18-resource-redact.sh
+pause
+
+beat "Scenario 19 — Eve retrieves the prompt with include_ssn=true."
+beat "Expected: result: redaction replaces the prompt text with"
+beat "[REDACTED] — the prompt counterpart of scenario 18, through a"
+beat "PromptResult part."
+pause
+bash scenarios/19-prompt-redact.sh
+pause
+
+beat "Scenario 21 — Eve sends an SSN in prompt arguments."
+beat "Expected: the args: block redacts it BEFORE the MCP server sees it."
+beat "This is the request side (PromptRequest), where scenario 19 is the"
+beat "response side. Check the MCP server logs for [REDACTED]."
+pause
+bash scenarios/21-prompt-arg-redact.sh
+pause
+
+# ----- CROSS-PRIMITIVE TAINT (Scenario 20) --------------------------------
+
+banner "CROSS-PRIMITIVE TAINT — resource read blocks tool call"
+
+beat "Scenario 20 — Bob reads a resource, then tries to email."
+beat "S1: Bob reads hr://employees/compensation → 200, session tainted."
+beat "S2: Bob sends email same session → denied (session_tainted_secret)."
+beat "S3: Bob sends email different session → 200 (clean session)."
+beat "This proves taint(secret, session) on a resource: route crosses"
+beat "primitive boundaries to block a subsequent tool: route."
+pause
+bash scenarios/20-resource-taint-tool-deny.sh
+pause
+
+# ----- POST-PHASE CONDITIONAL TAINT (Scenarios 22–24) --------------------
+
+banner "POST-PHASE CONDITIONAL TAINT — tools, resources, prompts"
+
+beat "Scenario 24 — Tool post-phase conditional taint."
+beat "get_compensation has: post_invocation: when result != '' →"
+beat "  taint(pii_tool, session). Since tool result: projection works,"
+beat "  result is actual JSON, the condition is true, the taint fires."
+beat "The email is denied. Valkey shows both 'secret' and 'pii_tool'."
+pause
+bash scenarios/24-tool-post-taint.sh
+pause
+
+beat "Scenario 22 — Resource post-phase conditional taint."
+beat "Same pattern on the resource route: when result != '' →"
+beat "  taint(pii_resource, session). The taint fires, but send_email"
+beat "  checks 'secret' (pre-phase) first, so the deny shows 'secret';"
+beat "  pii_resource is visible in Valkey. Scenario 23 is the clean proof."
+pause
+bash scenarios/22-resource-post-taint.sh
+pause
+
+beat "Scenario 23 — Prompt post-phase conditional taint."
+beat "Cleanest proof: the prompt route has NO pre-phase taint, so this"
+beat "isolates the post-phase entirely. taint(pii_prompt) fires from the"
+beat "prompt response, and the email is denied (session_tainted_pii_prompt)."
+pause
+bash scenarios/23-prompt-post-taint.sh
+pause
+
+beat "Scenario 25 — Resource pre-fetch args.uri deny."
+beat "The directory route denies on args.uri. Alice is the control:"
+beat "  require(role.hr) denies her, so the route does run. Bob passes"
+beat "  that gate, and the URI rule reads the projected ResourceRef and"
+beat "  denies him with resource_uri_blocked."
+pause
+bash scenarios/25-resource-uri-deny.sh
+
 # ----- Wrap up ------------------------------------------------------------
 
 banner "Walkthrough complete"
@@ -249,6 +358,17 @@ echo "        attempts land on the trail too)"
 echo "      $(dim "•") MCP-compliant error responses: JSON-RPC error envelope"
 echo "        for application denials (HTTP 200, code -32001), HTTP 401 +"
 echo "        WWW-Authenticate for transport-level auth failures."
+echo "      $(dim "•") all three MCP primitives — tool:, prompt:, resource:"
+echo "        routes with the same policy pipeline (identity, APL, taint,"
+echo "        redaction, plugins)"
+echo "      $(dim "•") cross-primitive taint — a resource read taints the"
+echo "        session and blocks a later tool call (entity-type-agnostic)"
+echo "      $(dim "•") prompt args: redaction — the gateway rewrites prompt"
+echo "        arguments before the MCP server renders the template"
+echo "      $(dim "•") post-phase conditional taint on tools, resources and"
+echo "        prompts — the response itself taints the session"
+echo "      $(dim "•") result: redaction on resource and prompt responses, and"
+echo "        args.uri rules on resource requests (issue 75)"
 echo
 if [ "${USE_VERIFY:-}" = "true" ]; then
   beat "$(bold "Ran against IBM Verify") — the same APL policy text, a different IdP."
