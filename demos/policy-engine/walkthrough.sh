@@ -214,114 +214,114 @@ beat "The scenario prints that emitted audit record inline below the response."
 pause
 bash scenarios/07-bob-pii-deny.sh
 
-# ----- PROMPTS & RESOURCES (Scenarios 13–15) ------------------------------
+# ----- PROMPTS & RESOURCES (Scenarios 15–17) ------------------------------
 
 banner "PROMPTS & RESOURCES — prompt: and resource: routes"
 
-beat "Scenario 13 — Bob (HR) retrieves the summarize-report prompt."
+beat "Scenario 15 — Bob (HR) retrieves the summarize-report prompt."
 beat "Expected: HTTP 200 + messages array with the compensation report template."
 beat "The prompt: route runs require(role.hr) → run(audit-log). Same policy"
 beat "pipeline as tool: routes, different CMF hook (cmf.prompt_pre_invoke)."
 pause
-bash scenarios/13-prompt-allow.sh
+bash scenarios/15-prompt-allow.sh
 pause
 
-beat "Scenario 14 — Alice (engineer) tries the same prompt."
+beat "Scenario 16 — Alice (engineer) tries the same prompt."
 beat "Expected: HTTP 200 + JSON-RPC error -32001."
 beat "          data.violation = routes.prompt:summarize-report.pre_invocation[0]"
 beat "Same deny semantics as tool denials. MCP server never sees it."
 pause
-bash scenarios/14-prompt-deny.sh
+bash scenarios/16-prompt-deny.sh
 pause
 
-beat "Scenario 15 — Bob reads the hr://employees/compensation resource."
+beat "Scenario 17 — Bob reads the hr://employees/compensation resource."
 beat "Expected: HTTP 200 + contents array with full employee data."
 beat "The resource: route runs require(role.hr) → taint(secret, session)"
-beat "→ run(audit-log). The taint fires here so scenario 18 can test"
+beat "→ run(audit-log). The taint fires here so scenario 20 can test"
 beat "cross-primitive data-flow control."
 pause
-bash scenarios/15-resource-allow.sh
+bash scenarios/17-resource-allow.sh
 pause
 
-# ----- REDACTION (Scenarios 16, 17, 19) -----------------------------------
+# ----- REDACTION (Scenarios 18, 19, 21) -----------------------------------
 
 banner "REDACTION — result: and args: on prompt and resource routes"
 
-beat "Scenario 16 — Eve (HR, no view_ssn) reads the compensation resource."
+beat "Scenario 18 — Eve (HR, no view_ssn) reads the compensation resource."
 beat "Expected: the result: redact(!perm.view_ssn) rule replaces the text"
 beat "with [REDACTED]. Praxis builds a Resource part from the response,"
 beat "PPE projects it as result.content, and the change is written back."
 pause
-bash scenarios/16-resource-redact.sh
+bash scenarios/18-resource-redact.sh
 pause
 
-beat "Scenario 17 — Eve retrieves the prompt with include_ssn=true."
+beat "Scenario 19 — Eve retrieves the prompt with include_ssn=true."
 beat "Expected: result: redaction replaces the prompt text with"
-beat "[REDACTED] — the prompt counterpart of scenario 16, through a"
+beat "[REDACTED] — the prompt counterpart of scenario 18, through a"
 beat "PromptResult part."
 pause
-bash scenarios/17-prompt-redact.sh
+bash scenarios/19-prompt-redact.sh
 pause
 
-beat "Scenario 19 — Eve sends an SSN in prompt arguments."
+beat "Scenario 21 — Eve sends an SSN in prompt arguments."
 beat "Expected: the args: block redacts it BEFORE the MCP server sees it."
-beat "This is the request side (PromptRequest), where scenario 17 is the"
+beat "This is the request side (PromptRequest), where scenario 19 is the"
 beat "response side. Check the MCP server logs for [REDACTED]."
 pause
-bash scenarios/19-prompt-arg-redact.sh
+bash scenarios/21-prompt-arg-redact.sh
 pause
 
-# ----- CROSS-PRIMITIVE TAINT (Scenario 18) --------------------------------
+# ----- CROSS-PRIMITIVE TAINT (Scenario 20) --------------------------------
 
 banner "CROSS-PRIMITIVE TAINT — resource read blocks tool call"
 
-beat "Scenario 18 — Bob reads a resource, then tries to email."
+beat "Scenario 20 — Bob reads a resource, then tries to email."
 beat "S1: Bob reads hr://employees/compensation → 200, session tainted."
 beat "S2: Bob sends email same session → denied (session_tainted_secret)."
 beat "S3: Bob sends email different session → 200 (clean session)."
 beat "This proves taint(secret, session) on a resource: route crosses"
 beat "primitive boundaries to block a subsequent tool: route."
 pause
-bash scenarios/18-resource-taint-tool-deny.sh
+bash scenarios/20-resource-taint-tool-deny.sh
 pause
 
-# ----- POST-PHASE CONDITIONAL TAINT (Scenarios 20–22) --------------------
+# ----- POST-PHASE CONDITIONAL TAINT (Scenarios 22–24) --------------------
 
 banner "POST-PHASE CONDITIONAL TAINT — tools, resources, prompts"
 
-beat "Scenario 22 — Tool post-phase conditional taint."
+beat "Scenario 24 — Tool post-phase conditional taint."
 beat "get_compensation has: post_invocation: when result != '' →"
 beat "  taint(pii_tool, session). Since tool result: projection works,"
 beat "  result is actual JSON, the condition is true, the taint fires."
 beat "The email is denied. Valkey shows both 'secret' and 'pii_tool'."
 pause
-bash scenarios/22-tool-post-taint.sh
+bash scenarios/24-tool-post-taint.sh
 pause
 
-beat "Scenario 20 — Resource post-phase conditional taint."
+beat "Scenario 22 — Resource post-phase conditional taint."
 beat "Same pattern on the resource route: when result != '' →"
 beat "  taint(pii_resource, session). The taint fires, but send_email"
 beat "  checks 'secret' (pre-phase) first, so the deny shows 'secret';"
-beat "  pii_resource is visible in Valkey. Scenario 21 is the clean proof."
+beat "  pii_resource is visible in Valkey. Scenario 23 is the clean proof."
 pause
-bash scenarios/20-resource-post-taint.sh
+bash scenarios/22-resource-post-taint.sh
 pause
 
-beat "Scenario 21 — Prompt post-phase conditional taint."
+beat "Scenario 23 — Prompt post-phase conditional taint."
 beat "Cleanest proof: the prompt route has NO pre-phase taint, so this"
 beat "isolates the post-phase entirely. taint(pii_prompt) fires from the"
 beat "prompt response, and the email is denied (session_tainted_pii_prompt)."
 pause
-bash scenarios/21-prompt-post-taint.sh
+bash scenarios/23-prompt-post-taint.sh
 pause
 
-beat "Scenario 23 — Resource pre-fetch args.uri deny."
+beat "Scenario 25 — Resource pre-fetch args.uri deny."
 beat "The directory route denies on args.uri. Alice is the control:"
 beat "  require(role.hr) denies her, so the route does run. Bob passes"
 beat "  that gate, and the URI rule reads the projected ResourceRef and"
 beat "  denies him with resource_uri_blocked."
 pause
-bash scenarios/23-resource-uri-deny.sh
+bash scenarios/25-resource-uri-deny.sh
 
 # ----- Wrap up ------------------------------------------------------------
 

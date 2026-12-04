@@ -5,11 +5,11 @@
 #   * Gateway returns 200 with the resource's contents array
 #   * The resource route's require(role.hr) passes — Bob has role.hr
 #   * taint(secret, session) fires — this session is now marked,
-#     which scenario 18 uses to prove cross-primitive taint
+#     which scenario 20 uses to prove cross-primitive taint
 #   * The MCP server returns full employee compensation data (including
 #     SSNs). The route's result: rule (content: redact(!perm.view_ssn))
 #     leaves it alone because Bob has perm.view_ssn. Eve gets [REDACTED]
-#     (scenario 16)
+#     (scenario 18)
 #
 # This is the first demo of a `resource:` route through the policy engine.
 

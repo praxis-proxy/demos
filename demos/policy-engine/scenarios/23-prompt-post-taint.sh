@@ -8,7 +8,7 @@
 # The send_email route checks:
 #   security.labels contains "pii_prompt" → session_tainted_pii_prompt
 #
-# Unlike scenario 20 (resource), the prompt route has NO pre-phase taint, so
+# Unlike scenario 22 (resource), the prompt route has NO pre-phase taint, so
 # this isolates the post-phase taint: the email is denied only if the
 # post-phase rule read the prompt response.
 #

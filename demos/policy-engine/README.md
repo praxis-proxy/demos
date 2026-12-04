@@ -212,7 +212,7 @@ after building. It regenerates a stale lockfile once before reporting a conflict
 
 ## Scenarios
 
-Twenty-three scenarios cover every feature in the filter. Run any one directly, for
+Twenty-five scenarios cover every feature in the filter. Run any one directly, for
 example `./scenarios/01-bob-allow.sh`, or all of them with `./run-scenarios.sh`.
 
 Each scenario checks its own expectations and exits non-zero when one is not
@@ -243,21 +243,21 @@ rather than one the caller sent.
 | 13 | The agent calls `get_headcount` with only its SPIFFE JWT-SVID | Workload identity: the agent gets its SVID by attestation, the route authenticates by the SVID alone, and two-leg delegation obtains a `workday-api` token. No person involved. An unregistered process gets no SVID. Needs `WITH_SPIRE=1`; skipped otherwise |
 | 14 | A Verify agent calls `search_repos_agent`, then is suspended | Registry status enforcement after the cache TTL expires. Requires `USE_VERIFY=true` and a provisioned agent; skipped otherwise |
 
-### Prompt and resource scenarios (13–23)
+### Prompt and resource scenarios (15–25)
 
 | # | Scenario | Demonstrates |
 |---|----------|---|
-| 13 | Bob (HR) retrieves the `summarize-report` prompt | Prompt allow — `require(role.hr)` passes via `cmf.prompt_pre_invoke`; full text (Bob has `view_ssn`) |
-| 14 | Alice (engineer) retrieves the same prompt | Prompt deny — `require(role.hr)` blocks, JSON-RPC error |
-| 15 | Bob reads `hr://employees/compensation` resource | Resource allow — identity resolves, data returned (SSNs included), session tainted |
-| 16 | Eve reads `hr://employees/compensation` resource | Resource `result:` redaction — `result.content` is `[REDACTED]` (no `view_ssn`) |
-| 17 | Eve, then Bob, retrieve the prompt with `include_ssn=true` | Prompt `result:` redaction is per-user — Eve gets `[REDACTED]` (no `view_ssn`); Bob, the control, sees the SSN |
-| 18 | Bob reads resource, then calls `send_email` | Cross-primitive taint — resource `taint(secret, session)` blocks later tool call |
-| 19 | Eve retrieves prompt with SSN in arguments | Prompt `args:` redaction — MCP server receives `[REDACTED]` (works) |
-| 20 | Bob reads resource, checks post-phase taint | Resource post-phase conditional taint — the script reads the session from Valkey and requires `pii_resource`; the email deny shows `secret`, which is checked first |
-| 21 | Bob gets prompt, checks post-phase taint | Prompt post-phase conditional taint — email denied by `session_tainted_pii_prompt` (cleanest proof: no pre-phase taint) |
-| 22 | Bob calls tool, checks post-phase taint | Tool post-phase conditional taint — Valkey confirms `pii_tool` label |
-| 23 | Alice, then Bob, read `hr://employees/directory` | Resource pre-fetch `args.uri` rule — Bob is denied with `resource_uri_blocked` |
+| 15 | Bob (HR) retrieves the `summarize-report` prompt | Prompt allow — `require(role.hr)` passes via `cmf.prompt_pre_invoke`; full text (Bob has `view_ssn`) |
+| 16 | Alice (engineer) retrieves the same prompt | Prompt deny — `require(role.hr)` blocks, JSON-RPC error |
+| 17 | Bob reads `hr://employees/compensation` resource | Resource allow — identity resolves, data returned (SSNs included), session tainted |
+| 18 | Eve reads `hr://employees/compensation` resource | Resource `result:` redaction — `result.content` is `[REDACTED]` (no `view_ssn`) |
+| 19 | Eve, then Bob, retrieve the prompt with `include_ssn=true` | Prompt `result:` redaction is per-user — Eve gets `[REDACTED]` (no `view_ssn`); Bob, the control, sees the SSN |
+| 20 | Bob reads resource, then calls `send_email` | Cross-primitive taint — resource `taint(secret, session)` blocks later tool call |
+| 21 | Eve retrieves prompt with SSN in arguments | Prompt `args:` redaction — MCP server receives `[REDACTED]` (works) |
+| 22 | Bob reads resource, checks post-phase taint | Resource post-phase conditional taint — the script reads the session from Valkey and requires `pii_resource`; the email deny shows `secret`, which is checked first |
+| 23 | Bob gets prompt, checks post-phase taint | Prompt post-phase conditional taint — email denied by `session_tainted_pii_prompt` (cleanest proof: no pre-phase taint) |
+| 24 | Bob calls tool, checks post-phase taint | Tool post-phase conditional taint — Valkey confirms `pii_tool` label |
+| 25 | Alice, then Bob, read `hr://employees/directory` | Resource pre-fetch `args.uri` rule — Bob is denied with `resource_uri_blocked` |
 
 Scenarios 10 and 11 exercise the human-in-the-loop flow described in
 [Human-in-the-loop: manager approval](#human-in-the-loop-manager-approval)
@@ -486,22 +486,22 @@ differ.
 
 ### What works today
 
-- **Allow/deny** (scenarios 13–15): `require(role.hr)` gates prompt and resource
+- **Allow/deny** (scenarios 15–17): `require(role.hr)` gates prompt and resource
   access the same way it gates tool access. Denied requests return the standard
   JSON-RPC error envelope.
-- **Pre-phase taint** (scenario 18): `taint(secret, session)` on a resource route
+- **Pre-phase taint** (scenario 20): `taint(secret, session)` on a resource route
   writes a session label that blocks a subsequent tool call. Taint is
   entity-type-agnostic — it crosses primitive boundaries.
-- **Prompt args: redaction** (scenario 19): The `args:` block on a prompt route
+- **Prompt args: redaction** (scenario 21): The `args:` block on a prompt route
   rewrites arguments before the MCP server renders the template. Uses the
   `PromptRequest` content part, which is fully projected.
-- **Post-phase conditional taint on tools** (scenario 22): A `post_invocation`
+- **Post-phase conditional taint on tools** (scenario 24): A `post_invocation`
   step that reads `result` works on tool routes because tool `result:` projection
   is functional. Valkey confirms both `secret` and `pii_tool` labels on the session.
 
 ### Prompt and resource responses (issue 75)
 
-Scenarios 16, 17, 20, 21 and 23 read the prompt or resource payload itself, not
+Scenarios 18, 19, 22, 23 and 25 read the prompt or resource payload itself, not
 only the caller's identity. They need two pieces, both in place:
 
 1. **PPE** (issue 75): projects `ResourceRef` as `args`, and `Resource` and
@@ -776,7 +776,7 @@ the padding, so the wire stays correct. This is documented in the filter source.
 | `keycloak/realm-export.json` | Realm with users, clients, STE v2, and CIBA + the channel SPI |
 | `hr-mcp-server/` | Python mock MCP server (Dockerfile and `server.py`), incl. `adjust_compensation` and the `/_requests` recorder the scenarios assert against |
 | `auth-channel/` | CIBA approval UI (`:5001`, "the manager's phone") for Approve / Deny; dev `/pending` + `/approve` API for scripted approval |
-| `scenarios/*.sh` | Twenty-three scenarios (01–12 tools, 13–23 prompts/resources/taint/post-phase) and `_lib.sh` helpers plus its `expect_*` assertions |
+| `scenarios/*.sh` | Twenty-five scenarios (01–12 tools, 13–14 SPIRE/Verify, 15–25 prompts/resources/taint/post-phase) and `_lib.sh` helpers plus its `expect_*` assertions |
 | `docker-compose.spire.yml` | Optional SPIRE layer for scenario 13: `spire-server`, `spire-oidc` (8443), and Keycloak's `spiffe` feature. Added by `WITH_SPIRE=1` |
 | `spire/` | SPIRE server, agent and discovery-provider config, the `workloads` image, the workload registration and SVID fetch scripts, the Keycloak setup scripts for the SPIFFE identity provider and the agent's federated client, and two checks that exercise Keycloak directly |
 | `run-scenarios.sh` | Run every scenario, optionally across all three PDP configs (`--all-configs`, Keycloak or Verify per `USE_VERIFY`), and report pass/fail |

@@ -8,7 +8,7 @@
 #     the WHOLE result.content with [REDACTED] because Eve lacks
 #     perm.view_ssn. Resource content is an opaque string (not parsed
 #     JSON like tool results), and APL has no substring masking yet, so
-#     the whole text goes, not just the SSN. Bob (scenario 15) sees it.
+#     the whole text goes, not just the SSN. Bob (scenario 17) sees it.
 #   * Needs PPE issue 75 (Resource projection) and Praxis building the
 #     Resource part from the resources/read response. If SSNs come
 #     through unredacted, that has regressed.

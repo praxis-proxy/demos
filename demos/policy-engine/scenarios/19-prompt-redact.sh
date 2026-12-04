@@ -16,7 +16,7 @@
 # Needs PPE issue 75 (PromptResult projection) and Praxis building the
 # PromptResult part from the prompts/get response, and writing it back.
 #
-# This is the prompt equivalent of scenario 16 (resource result redact),
+# This is the prompt equivalent of scenario 18 (resource result redact),
 # using the same rule on result.content.
 
 set -euo pipefail

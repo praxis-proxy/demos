@@ -371,7 +371,7 @@ routes:
     result:
       content: "str | redact(!perm.view_ssn)"
 
-  # Pre-fetch field rule on the resource request (scenario 23).
+  # Pre-fetch field rule on the resource request (scenario 25).
   # require(role.hr) is the control: it reads identity, not the message.
   # The args.uri rule reads the ResourceRef the host puts on the request,
   # which PPE projects as args (issue 75), so every HR read of this URI is

@@ -5,7 +5,7 @@
 #   pre_invocation:  taint(secret, session)             — unconditional
 #   post_invocation: when result != '': taint(pii_tool) — conditional on response
 #
-# Unlike resources (scenario 20) and prompts (scenario 21), tool
+# Unlike resources (scenario 22) and prompts (scenario 23), tool
 # result: projection WORKS — extract_result_from_message() matches
 # ContentPart::ToolResult and returns the actual JSON. So result != ''
 # is true and taint(pii_tool, session) fires.
@@ -20,8 +20,8 @@
 # modify policy mid-run. Instead, we verify that the deny fires and
 # note that the post-phase taint also fired (both labels are set).
 #
-# This scenario is the tool counterpart of scenarios 20 (resource) and
-# 21 (prompt).
+# This scenario is the tool counterpart of scenarios 22 (resource) and
+# 23 (prompt).
 
 set -euo pipefail
 source "$(dirname "$0")/_lib.sh"

@@ -10,7 +10,7 @@
 #   * Check MCP server logs to confirm [REDACTED] arrived
 #
 # This tests request-side (args:) redaction on prompt routes, which
-# uses the PromptRequest content part. Scenario 17 covers the response
+# uses the PromptRequest content part. Scenario 19 covers the response
 # side (result:).
 
 set -euo pipefail

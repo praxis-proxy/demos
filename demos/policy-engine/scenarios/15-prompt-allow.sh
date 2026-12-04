@@ -7,7 +7,7 @@
 #     compensation report template
 #   * The route's result: rule (content: redact(!perm.view_ssn)) leaves
 #     the text alone: Bob has perm.view_ssn. Eve gets [REDACTED]
-#     (scenario 17)
+#     (scenario 19)
 #
 # This is the first demo of a `prompt:` route through the policy engine.
 
