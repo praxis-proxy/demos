@@ -16,7 +16,7 @@
 #       args.uri rule is next. Expected: denied with resource_uri_blocked.
 #
 # The host puts a ResourceRef carrying the URI on the request, and PPE
-# projects it as args (issue 75), so a rule can read the URI as a value,
+# projects it as args (PPE v0.8.0), so a rule can read the URI as a value,
 # not only select on it through the route.
 
 set -euo pipefail

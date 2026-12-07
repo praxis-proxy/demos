@@ -1,4 +1,4 @@
-# Prompts and resources: a guided walkthrough (scenarios 15–25)
+# Prompts and resources: a guided walkthrough (scenarios 15–28)
 
 Scenarios 01–12 cover MCP **tools**, 13–14 cover SPIRE and Verify overlays.
 This guide covers the other two MCP primitives: **prompts** (`prompts/get`) and
@@ -14,12 +14,13 @@ a learning order and shows the log line that proves each one.
 
 | Capability | Where it shows up | Scenarios |
 |---|---|---|
-| Identity gate on a prompt or resource route (`require(role.hr)`) | `cmf.prompt_pre_invoke`, `cmf.resource_pre_fetch` | 15, 16, 17 |
+| Identity gate on a prompt or resource route (`require(role.hr)`) | `cmf.prompt_pre_invoke`, `cmf.resource_pre_fetch` | 15, 16, 17, 28 |
 | Response redaction decided per caller (`result:` + `redact(!perm.view_ssn)`) | prompt and resource responses | 18, 19 |
 | Request redaction before the server sees it (`args:`) | prompt arguments | 21 |
 | Taint set before the call (`taint(secret, session)`) blocks a later tool | cross-primitive data flow | 20 |
+| Taint set after the call blocks a later tool (end-to-end) | cross-primitive data flow | 26 |
 | Taint set after the call from the response (`post_invocation` with `result != ''`) | resource, prompt and tool responses | 22, 23, 24 |
-| Field rule on the request (`args.uri == ...: deny(...)`) | resource request | 25 |
+| Field rule on the request (`args.uri == ...: deny(...)`, `args.employee_id == ...: deny(...)`) | resource and prompt requests | 25, 27 |
 
 The same pipeline (`require`, `taint`, `redact`, `deny`, `run`) works on all
 three primitives. Only the route key and the hook name differ:
@@ -121,7 +122,7 @@ yet.
 - **Proof:** `hr-mcp` logs `"ssn": "[REDACTED]"` and never `999-88-7777`.
   This is the request side. Scenario 19 is the response side.
 
-## Part 3. Session taint (20, 22, 23, 24)
+## Part 3. Session taint (20, 22, 23, 24, 26)
 
 **Capability:** data a session has touched blocks later actions in the same
 session, across primitives. The `send_email` route denies on these labels:
@@ -171,7 +172,18 @@ route sets no `secret`.
 - **Role:** the baseline. Tool results were always projected, so this is the
   case that works the same on tools, prompts and resources.
 
-## Part 4. A field rule on the request (25)
+### 26 · Prompt taint blocks a tool — end-to-end (`26-prompt-taint-tool-deny.sh`)
+- **Steps:** S1 Bob fetches `summarize-report` (session tainted with `pii_prompt`
+  via `post_invocation`). S2 Bob calls `send_email` in the same session. S3 Bob
+  calls `send_email` in a different session.
+- **Expect:** S2 is denied with `session_tainted_pii_prompt`. S3 is allowed.
+- **Why it matters:** Scenario 23 proved the `pii_prompt` label is set. This
+  scenario proves the full chain end-to-end: prompt taint → tool deny. Unlike
+  scenario 20, there is no pre-phase `secret` taint, so the deny can only come
+  from the post-phase `pii_prompt` label.
+- **Why S3:** it proves the block is tied to the session, not to Bob or the tool.
+
+## Part 4. A field rule on the request (25, 27)
 
 ### 25 · `args.uri` rule on a resource (`25-resource-uri-deny.sh`)
 - **Rule** on `hr://employees/directory`:
@@ -185,11 +197,33 @@ route sets no `secret`.
 - **Why it matters:** the rule reads the request (the resource URI), not only the
   caller's identity.
 
+### 27 · `args.employee_id` rule on a prompt (`27-prompt-arg-deny.sh`)
+- **Rule** on `summarize-report`:
+  ```yaml
+  - "require(role.hr)"
+  - "args.employee_id == 'EMP-RESTRICTED': deny('access to this employee record is blocked by policy', 'prompt_arg_blocked')"
+  ```
+- **Steps:** S1 Alice (control): denied by `require(role.hr)` at `pre_invocation[0]`,
+  which proves the route matched. S2 Bob passes `require` and is denied by the
+  `employee_id` rule with `prompt_arg_blocked`.
+- **Why it matters:** the prompt equivalent of scenario 25. The rule reads a
+  prompt argument value, not only the caller's identity.
+
+## Part 5. Identity deny on the compensation resource (28)
+
+### 28 · Resource identity deny (`28-resource-deny.sh`)
+- **Who:** Alice (engineer) reads `hr://employees/compensation`.
+- **Rule:** the resource route's `require(role.hr)`.
+- **Expect:** an error envelope with
+  `violation=routes.resource:hr://employees/compensation.pre_invocation[0]`.
+- **Proof:** one `rejected by filter` line in `gateway.log`, and **no** request
+  in `hr-mcp`. The resource equivalent of scenario 16.
+
 ---
 
 ## Run and verify everything
 
-`clean-and-verify-demo.sh` cleans, builds, starts, and runs scenarios 15–25. It
+`clean-and-verify-demo.sh` cleans, builds, starts, and runs scenarios 15–28. It
 prints PASS or FAIL per check and the log line behind each one.
 
 ```bash
@@ -220,7 +254,7 @@ GATEWAY_CONFIG=praxis-cel.yaml ./clean-and-verify-demo.sh --no-clean
 |---|---|---|
 | SSN visible in 18 or 19 and `[REGRESSION]` | The gateway runs a policy file without the `result:` rule | Check `ps` for the `-c` config, and that its policy file has the resource and prompt routes |
 | `plugin 'audit-log' has no hook matching dispatch context` | The `audit-log` plugin does not declare `cmf.prompt_pre_invoke` and `cmf.resource_pre_fetch` | Declare all three hooks in the plugin block |
-| Email sent in 20, 22 or 23 | `send_email` has no deny rule for the label | Add the `secret`, `pii_tool`, `pii_resource`, `pii_prompt` deny rules |
+| Email sent in 20, 22, 23 or 26 | `send_email` has no deny rule for the label | Add the `secret`, `pii_tool`, `pii_resource`, `pii_prompt` deny rules |
 | Gateway exits at start with `missing field 'store'` | `manager-approver` has no `store` | Add `store: { kind: memory }` |
 
 ## Limits
@@ -230,6 +264,6 @@ GATEWAY_CONFIG=praxis-cel.yaml ./clean-and-verify-demo.sh --no-clean
   so the demo is fully covered.
 - List operations (`tools/list`, `prompts/list`, `resources/list`) are not routed
   through policy and have no scenarios.
-- Prompt and resource response scenarios (18, 19, 22, 23, 25) depend on PPE
-  issue 75 and on the Praxis filter. If either regresses, they print
-  `[REGRESSION: ...]` and exit 1.
+- Prompt and resource response scenarios (18, 19, 22, 23, 25, 26, 27) depend on
+  PPE v0.8.0+ and the Praxis filter (praxis-proxy/praxis#1583). If either
+  regresses, they print `[REGRESSION: ...]` and exit 1.

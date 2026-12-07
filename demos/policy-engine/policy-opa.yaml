@@ -339,6 +339,7 @@ routes:
     authorization:
       pre_invocation:
         - "require(role.hr)"
+        - "args.employee_id == 'EMP-RESTRICTED': deny('access to this employee record is blocked by policy', 'prompt_arg_blocked')"
         - "run(audit-log)"
       post_invocation:
         - when: "result != ''"
@@ -368,7 +369,7 @@ routes:
   # Pre-fetch field rule on the resource request (scenario 25).
   # require(role.hr) is the control: it reads identity, not the message.
   # The args.uri rule reads the ResourceRef the host puts on the request,
-  # which PPE projects as args (issue 75), so every HR read of this URI is
+  # which PPE projects as args (v0.8.0), so every HR read of this URI is
   # denied with resource_uri_blocked.
   - resource: "hr://employees/directory"
     authorization:

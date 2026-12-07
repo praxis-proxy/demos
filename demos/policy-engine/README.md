@@ -243,7 +243,7 @@ rather than one the caller sent.
 | 13 | The agent calls `get_headcount` with only its SPIFFE JWT-SVID | Workload identity: the agent gets its SVID by attestation, the route authenticates by the SVID alone, and two-leg delegation obtains a `workday-api` token. No person involved. An unregistered process gets no SVID. Needs `WITH_SPIRE=1`; skipped otherwise |
 | 14 | A Verify agent calls `search_repos_agent`, then is suspended | Registry status enforcement after the cache TTL expires. Requires `USE_VERIFY=true` and a provisioned agent; skipped otherwise |
 
-### Prompt and resource scenarios (15–25)
+### Prompt and resource scenarios (15–28)
 
 | # | Scenario | Demonstrates |
 |---|----------|---|
@@ -258,6 +258,9 @@ rather than one the caller sent.
 | 23 | Bob gets prompt, checks post-phase taint | Prompt post-phase conditional taint — email denied by `session_tainted_pii_prompt` (cleanest proof: no pre-phase taint) |
 | 24 | Bob calls tool, checks post-phase taint | Tool post-phase conditional taint — Valkey confirms `pii_tool` label |
 | 25 | Alice, then Bob, read `hr://employees/directory` | Resource pre-fetch `args.uri` rule — Bob is denied with `resource_uri_blocked` |
+| 26 | Bob gets prompt, then calls `send_email` | Prompt cross-primitive taint → tool deny — end-to-end chain from `pii_prompt` to `session_tainted_pii_prompt`; clean session control proves it's session-scoped |
+| 27 | Alice, then Bob, retrieve the prompt with `EMP-RESTRICTED` | Prompt pre-fetch `args.employee_id` rule — Bob is denied with `prompt_arg_blocked` |
+| 28 | Alice reads `hr://employees/compensation` resource | Resource identity deny — `require(role.hr)` blocks Alice on the compensation route |
 
 Scenarios 10 and 11 exercise the human-in-the-loop flow described in
 [Human-in-the-loop: manager approval](#human-in-the-loop-manager-approval)
@@ -466,7 +469,7 @@ per-run session ids either way, so reruns start clean.
 
 ## Prompts and resources
 
-Scenarios 01–12 prove the tool surface. Scenarios 13–22 extend the same policy
+Scenarios 01–12 prove the tool surface. Scenarios 15–25 extend the same policy
 model to the other two MCP primitives: **prompts** (`prompts/get`) and
 **resources** (`resources/read`).
 
@@ -499,15 +502,14 @@ differ.
   step that reads `result` works on tool routes because tool `result:` projection
   is functional. Valkey confirms both `secret` and `pii_tool` labels on the session.
 
-### Prompt and resource responses (issue 75)
+### Prompt and resource responses
 
-Scenarios 18, 19, 22, 23 and 25 read the prompt or resource payload itself, not
-only the caller's identity. They need two pieces, both in place:
+Scenarios 18, 19, 22, 23, 25, 26 and 27 read the prompt or resource payload
+itself, not only the caller's identity. They need two pieces, both in place:
 
-1. **PPE** (issue 75): projects `ResourceRef` as `args`, and `Resource` and
-   `PromptResult` as `result`, then writes changes back. Fix plan at
-   `policy/docs/plans/2026-11-02-001-fix-resource-prompt-projection-plan.md`.
-2. **Praxis filter** (`json_rpc.rs`): builds a `Resource` part per
+1. **PPE v0.8.0+**: projects `ResourceRef` as `args`, and `Resource` and
+   `PromptResult` as `result`, then writes changes back.
+2. **Praxis filter** (praxis-proxy/praxis#1583): builds a `Resource` part per
    `resources/read` entry and a `PromptResult` from `prompts/get`, and
    re-serializes the changed fields into the response body.
 

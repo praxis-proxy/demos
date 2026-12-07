@@ -20,7 +20,7 @@
 # is session_tainted_secret whether or not pii_resource was set. The deny alone
 # cannot fail when the post-phase taint breaks; the label in the store can.
 #
-# Needs PPE issue 75 (Resource projection) and Praxis building the Resource
+# Needs PPE v0.8.0 (Resource projection) and Praxis building the Resource
 # part from the resources/read response.
 
 set -euo pipefail

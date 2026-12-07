@@ -266,11 +266,11 @@ taint_keys() {
   valkey --scan --pattern 'taint:v1:*' | sort
 }
 
-# A prompt/resource feature that used to be a known gap (issue 75) stopped
-# working. Exit non-zero so the failure is visible.
+# A prompt/resource feature (PPE v0.8.0, praxis#1583) stopped working.
+# Exit non-zero so the failure is visible.
 regression() {
   local component="$1"
-  echo "  [REGRESSION: $component — expected to work since issue 75]"
+  echo "  [REGRESSION: $component — expected to work since PPE v0.8.0]"
   exit 1
 }
 

@@ -2,7 +2,7 @@
 # Post-phase conditional taint on a prompt route.
 #
 # The prompt route has:
-#   pre_invocation:  require(role.hr), run(audit-log)           — no taint
+#   pre_invocation:  require(role.hr), args.employee_id deny, run(audit-log) — no taint
 #   post_invocation: result != '': taint(pii_prompt, session)   — conditional on the response
 #
 # The send_email route checks:
@@ -12,7 +12,7 @@
 # this isolates the post-phase taint: the email is denied only if the
 # post-phase rule read the prompt response.
 #
-# Needs PPE issue 75 (PromptResult projection) and Praxis building the
+# Needs PPE v0.8.0 (PromptResult projection) and Praxis building the
 # PromptResult part from the prompts/get response.
 
 set -euo pipefail

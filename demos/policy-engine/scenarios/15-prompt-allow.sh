@@ -3,6 +3,7 @@
 #
 #   * Gateway returns 200 with the prompt's messages array
 #   * The prompt route's require(role.hr) passes — Bob has role.hr
+#   * The args.employee_id deny rule passes — EMP-001234 is not blocked
 #   * The MCP server receives the request and returns the employee
 #     compensation report template
 #   * The route's result: rule (content: redact(!perm.view_ssn)) leaves
@@ -16,7 +17,7 @@ source "$(dirname "$0")/_lib.sh"
 
 step "Bob (HR) → prompts/get(summarize-report)"
 note "Expected: 200 OK + messages array"
-note "Route: prompt:summarize-report → require(role.hr) → run(audit-log)"
+note "Route: prompt:summarize-report → require(role.hr) → args.employee_id deny(EMP-RESTRICTED) → run(audit-log)"
 note "Bob has role.hr → policy allows, MCP server returns prompt template"
 note "Bob has perm.view_ssn → result: redact(!perm.view_ssn) leaves the text as sent"
 

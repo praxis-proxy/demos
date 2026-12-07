@@ -13,7 +13,7 @@
 # S2 is the control: it proves S1's redaction is the policy deciding on
 # perm.view_ssn, not the gateway redacting every prompt.
 #
-# Needs PPE issue 75 (PromptResult projection) and Praxis building the
+# Needs PPE v0.8.0 (PromptResult projection) and Praxis building the
 # PromptResult part from the prompts/get response, and writing it back.
 #
 # This is the prompt equivalent of scenario 18 (resource result redact),
