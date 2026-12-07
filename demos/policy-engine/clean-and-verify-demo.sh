@@ -212,6 +212,13 @@ echo "        ↳ valkey: session labels: $labels"
 
 run_scenario scenarios/25-resource-uri-deny.sh 1 "pre_invocation[0]" "resource_uri_blocked"
 
+run_scenario scenarios/26-prompt-taint-tool-deny.sh 1 "session_tainted_pii_prompt" "Email sent — clean session"
+grep -m1 "external email blocked" "$LOG_DIR/26-prompt-taint-tool-deny.log" | show "send_email response"
+
+run_scenario scenarios/27-prompt-arg-deny.sh 1 "pre_invocation[0]" "prompt_arg_blocked"
+
+run_scenario scenarios/28-resource-deny.sh 1 "pre_invocation[0]"
+
 # ---------------------------------------------------------------- 5. summary
 step "5. Final checks"
 grep -E "ERROR|fatal" gateway.log >/dev/null 2>&1 \
