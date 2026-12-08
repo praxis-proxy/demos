@@ -219,8 +219,57 @@ run_scenario scenarios/27-prompt-arg-deny.sh 1 "pre_invocation[0]" "prompt_arg_b
 
 run_scenario scenarios/28-resource-deny.sh 1 "pre_invocation[0]"
 
-# ---------------------------------------------------------------- 5. summary
-step "5. Final checks"
+# ---------------------------------------------------------------- 5. PDP parity (Cedar + CEL)
+# Restart the gateway with each alternate PDP and run a representative subset.
+# The containers stay up — only the gateway process is replaced.
+
+restart_gateway() {
+  local config="$1"
+  pkill -f policy-engine-gateway 2>/dev/null; sleep 2
+  nohup "$BIN" -c "$config" >"$GWLOG" 2>&1 & disown
+  local i
+  for i in $(seq 1 15); do lsof -i :8090 >/dev/null 2>&1 && break; sleep 1; done
+  if lsof -i :8090 >/dev/null 2>&1; then
+    ok "gateway restarted with $config"
+  else
+    bad "gateway did not start with $config"; return 1
+  fi
+}
+
+PDP_SCENARIOS=(
+  "scenarios/15-prompt-allow.sh       0 200 OK"
+  "scenarios/16-prompt-deny.sh        1 pre_invocation[0]"
+  "scenarios/17-resource-allow.sh     0 200 OK"
+  "scenarios/18-resource-redact.sh    0 REDACTED"
+  "scenarios/19-prompt-redact.sh      0 REDACTED 123-45-6789"
+  "scenarios/20-resource-taint-tool-deny.sh 1 session_tainted_secret"
+  "scenarios/21-prompt-arg-redact.sh  0 REDACTED"
+  "scenarios/22-resource-post-taint.sh 1 session_tainted"
+  "scenarios/23-prompt-post-taint.sh  1 session_tainted_pii_prompt"
+  "scenarios/24-tool-post-taint.sh    1 session_tainted_secret"
+  "scenarios/25-resource-uri-deny.sh  1 resource_uri_blocked"
+  "scenarios/26-prompt-taint-tool-deny.sh 1 session_tainted_pii_prompt"
+  "scenarios/27-prompt-arg-deny.sh    1 prompt_arg_blocked"
+  "scenarios/28-resource-deny.sh      1 pre_invocation[0]"
+)
+
+for pdp_config in praxis.yaml praxis-cel.yaml; do
+  step "5. PDP parity: $pdp_config"
+  restart_gateway "$pdp_config" || continue
+  GWLOG="$(readlink -f gateway.log 2>/dev/null || echo gateway.log)"
+  for entry in "${PDP_SCENARIOS[@]}"; do
+    # split entry into: file denies patterns...
+    read -r file denies rest <<< "$entry"
+    run_scenario "$file" "$denies" $rest
+  done
+  pause
+done
+
+# Restart back to OPA for final checks
+restart_gateway praxis-opa.yaml
+
+# ---------------------------------------------------------------- 6. summary
+step "6. Final checks"
 grep -E "ERROR|fatal" gateway.log >/dev/null 2>&1 \
   && bad "ERROR/fatal found in gateway.log (grep -E 'ERROR|fatal' gateway.log)" || ok "no ERROR/fatal in gateway.log"
 
