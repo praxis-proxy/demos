@@ -1,0 +1,3 @@
+# Match the praxis toolchain pin.
+[toolchain]
+channel = "1.96.0"

@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# A legacy app behind HTTP Basic, moved through three password directories.
+# Each step is a path on one gateway: /step1 checks the app's existing
+# .htpasswd, /step2 a user file with roles and expiry, /step3 a verification
+# service. The app is told who is calling and never sees the password.
+
+engine_settings:
+  dispatch: policy
+
+plugins:
+  # Step 1: the existing .htpasswd. A line holds a username and a hash, so
+  # policy learns the username and nothing else.
+  - name: step1-htpasswd
+    kind: identity/basic
+    hooks: [identity.resolve]
+    on_error: fail
+    config:
+      realm: "legacy-app"
+      credential: { kind: header, name: Authorization }
+      provider:
+        kind: htpasswd
+        path: ./out/htpasswd
+        # A removed user keeps working until the next reload, which the first
+        # request after refresh_secs triggers. A file that stops loading keeps
+        # the last good copy serving for max_staleness_secs, then fails closed.
+        refresh_secs: 2
+        max_staleness_secs: 6
+      # Counted per username and caller address, so a guesser locks out only
+      # its own address.
+      failure_limit: { max_failures: 3, window_secs: 20 }
+
+  # Step 2: the same users and hashes, now with roles and an expiry date.
+  - name: step2-users
+    kind: identity/basic
+    hooks: [identity.resolve]
+    on_error: fail
+    config:
+      realm: "legacy-app"
+      credential: { kind: header, name: Authorization }
+      provider:
+        kind: user_file
+        path: ./out/users.yaml
+        refresh_secs: 2
+        max_staleness_secs: 6
+      failure_limit: { max_failures: 3, window_secs: 20 }
+      record_map:
+        subject:
+          id: user_id
+          roles: roles
+
+  # Step 3: the password goes to a verification service, and a recent answer
+  # is reused until its cache entry expires.
+  - name: step3-service
+    kind: identity/basic
+    hooks: [identity.resolve]
+    on_error: fail
+    capabilities: [perform_http]
+    config:
+      realm: "legacy-app"
+      credential: { kind: header, name: Authorization }
+      provider:
+        kind: http
+        url: http://127.0.0.1:9141/v1/basic
+        # Sends the password in cleartext. Loopback only, never production.
+        allow_cleartext: true
+        timeout_secs: 2
+        # The revocation window: a user disabled at the service keeps working
+        # here until the cached answer expires.
+        cache: { ttl_secs: 4 }
+      failure_limit: { max_failures: 3, window_secs: 20 }
+      record_map:
+        subject:
+          id: user_id
+          roles: roles
+
+routes:
+  - http: { path_prefix: /step1 }
+    authentication: [step1-htpasswd]
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+
+  - http: { path_prefix: /step2 }
+    authentication: [step2-users]
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+
+  # Routes do not inherit from each other, so the admin subtree names the same
+  # resolver. It is the same instance as /step2's: one file index, one failure
+  # limiter.
+  - http: { path_prefix: /step2/admin }
+    authentication: [step2-users]
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+        - "require(role.admin)"
+
+  - http: { path_prefix: /step3 }
+    authentication: [step3-service]
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+
+  # Any other path names no resolver, so nobody is authenticated there and the
+  # request never reaches the app.
+  - http: { path_prefix: / }
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+
+global:
+  assertions:
+    request:
+      headers:
+        # The verified username, replacing any x-remote-user the caller sent.
+        - name: x-remote-user
+          from: subject.id
+      # The Basic credential carries the password. It stays at the gateway.
+      strip: [authorization]

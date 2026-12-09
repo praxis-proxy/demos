@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Praxis gateway for the policy-basic-auth demo.
+#
+# The stock Praxis server at a pinned `main` commit. That commit sends the
+# Basic resolver's `WWW-Authenticate` challenge and passes the caller's address
+# to it, and depends on the published praxis-policy 0.8.0, which ships
+# `identity/basic`. No Praxis source changes and no engine patch are needed.
+# Move the pin to a Praxis release once one includes this behavior.
+
+[package]
+name = "policy-basic-auth-gateway"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+praxis = { package = "praxis-proxy", git = "https://github.com/praxis-proxy/praxis", rev = "89d800201325b3e141ccdf0ee56c8cec31ec57e3" }
+praxis-core = { package = "praxis-proxy-core", git = "https://github.com/praxis-proxy/praxis", rev = "89d800201325b3e141ccdf0ee56c8cec31ec57e3" }
