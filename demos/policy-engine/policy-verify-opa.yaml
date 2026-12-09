@@ -86,11 +86,13 @@ plugins:
         - { kind: credit_card }
       mode: deny
 
-  # Emit JSON audit records for tool calls.
+  # Emit JSON audit records for tool, prompt and resource calls.
   - name: audit-log
     kind: audit/logger
     hooks:
       - cmf.tool_pre_invoke
+      - cmf.prompt_pre_invoke
+      - cmf.resource_pre_fetch
     mode: sequential
     # Run last to record the decision and delegated tokens.
     on_error: ignore  # observation failures don't halt traffic
@@ -226,6 +228,10 @@ routes:
         - "delegate(workday-oauth, target: workday-api, audience: workday-api, permissions: [read_compensation])"
         - "taint(secret, session)"
         - "run(audit-log)"
+      post_invocation:
+        - when: "result != ''"
+          do:
+            - "taint(pii_tool, session)"
     args:
       ssn: "str | redact(!perm.view_ssn)"
     result:
@@ -250,6 +256,9 @@ routes:
         - "run(audit-log)"
         - "run(pii-scan)"
         - "security.labels contains \"secret\": deny('external email blocked: this session accessed secret data', 'session_tainted_secret')"
+        - "security.labels contains \"pii_tool\": deny('external email blocked: tool response contained PII', 'session_tainted_pii_tool')"
+        - "security.labels contains \"pii_resource\": deny('external email blocked: resource response contained PII', 'session_tainted_pii_resource')"
+        - "security.labels contains \"pii_prompt\": deny('external email blocked: prompt response contained PII', 'session_tainted_pii_prompt')"
 
   # Adjustments over $10K require manager approval, scoped to the requested amount.
   - tool: adjust_compensation
@@ -259,4 +268,45 @@ routes:
         - when: "args.amount > 10000"
           do:
             - "require_approval(manager-approver, from: claim.manager, channel: \"ciba\", scope: \"args.amount <= 25000\", purpose: \"Approve a compensation adjustment\", timeout: 24h)"
+        - "run(audit-log)"
+
+  # ----------------------------------------------------------------
+  # Prompt routes — MCP prompts/get dispatches here.
+  # ----------------------------------------------------------------
+  - prompt: summarize-report
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "args.employee_id == 'EMP-RESTRICTED': deny('access to this employee record is blocked by policy', 'prompt_arg_blocked')"
+        - "run(audit-log)"
+      post_invocation:
+        - when: "result != ''"
+          do:
+            - "taint(pii_prompt, session)"
+    args:
+      ssn: "str | redact(!perm.view_ssn)"
+    result:
+      content: "str | redact(!perm.view_ssn)"
+
+  # ----------------------------------------------------------------
+  # Resource routes — MCP resources/read dispatches here.
+  # ----------------------------------------------------------------
+  - resource: "hr://employees/compensation"
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "taint(secret, session)"
+        - "run(audit-log)"
+      post_invocation:
+        - when: "result != ''"
+          do:
+            - "taint(pii_resource, session)"
+    result:
+      content: "str | redact(!perm.view_ssn)"
+
+  - resource: "hr://employees/directory"
+    authorization:
+      pre_invocation:
+        - "require(role.hr)"
+        - "args.uri == 'hr://employees/directory': deny('employee directory is blocked by URI rule', 'resource_uri_blocked')"
         - "run(audit-log)"

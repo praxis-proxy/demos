@@ -10,8 +10,9 @@
 # GATEWAY_PROFILE=debug selects a debug build; release is the default.
 set -euo pipefail
 
-# Policy tag for the reference plugins. Keep compatible with gateway/Cargo.toml.
-DEFAULT_PPE_REF="v0.4.1"
+# Policy tag for the reference plugins (includes prompts & resources support).
+# Keep compatible with gateway/Cargo.toml.
+DEFAULT_PPE_REF="v0.8.0"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gateway"
 PPE_LINK="$DIR/.policy"

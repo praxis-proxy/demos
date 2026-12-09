@@ -61,7 +61,11 @@ flowchart TB
         S06["06 · bob APL deny<br/>search_repos<br/>team gate fails"]
         S07["07 · bob PII deny<br/>send_email<br/>pii-scan denies"]
         S08["08 · session taint<br/>send_email<br/>session_tainted_secret"]
-        S02 ~~~ S05 ~~~ S06 ~~~ S07 ~~~ S08
+        S16["16 · prompt deny<br/>summarize-report<br/>require(role.hr) fails"]
+        S25["25 · resource URI deny<br/>hr://employees/directory<br/>args.uri field rule"]
+        S27["27 · prompt arg deny<br/>summarize-report<br/>args.employee_id field rule"]
+        S28["28 · resource deny<br/>hr://employees/compensation<br/>require(role.hr) fails"]
+        S02 ~~~ S05 ~~~ S06 ~~~ S07 ~~~ S08 ~~~ S16 ~~~ S25 ~~~ S27 ~~~ S28
     end
 
     subgraph B["Both IdPs · reaches token exchange"]
@@ -77,6 +81,17 @@ flowchart TB
     subgraph C["Both IdPs · no exchange on route"]
         direction TB
         S10["10 · adjust under threshold<br/>adjust_compensation $5k<br/>no approval step reached"]
+        S15["15 · prompt allow<br/>summarize-report<br/>require(role.hr) passes"]
+        S17["17 · resource allow<br/>hr://employees/compensation<br/>require(role.hr) passes"]
+        S18["18 · resource redact<br/>hr://employees/compensation<br/>result redact(!perm.view_ssn)"]
+        S19["19 · prompt redact<br/>summarize-report<br/>result redact(!perm.view_ssn)"]
+        S20["20 · resource taint → tool deny<br/>read resource then send_email<br/>session_tainted_secret"]
+        S21["21 · prompt arg redact<br/>summarize-report<br/>args redact(!perm.view_ssn)"]
+        S22["22 · resource post taint<br/>hr://employees/compensation<br/>pii_resource label"]
+        S23["23 · prompt post taint<br/>summarize-report<br/>pii_prompt label"]
+        S24["24 · tool post taint<br/>get_compensation<br/>pii_tool label"]
+        S26["26 · prompt taint → tool deny<br/>summarize-report then send_email<br/>session_tainted_pii_prompt"]
+        S10 ~~~ S15 ~~~ S17 ~~~ S18 ~~~ S19 ~~~ S20 ~~~ S21 ~~~ S22 ~~~ S23 ~~~ S24 ~~~ S26
     end
 
     subgraph D["Keycloak only"]
@@ -109,7 +124,7 @@ flowchart TB
     classDef kconly fill:#7a2f8f,stroke:#45194f,color:#fff
     classDef iv fill:#1f6f4a,stroke:#0d3b27,color:#fff
     classDef note fill:#f5f5f5,stroke:#999,color:#222
-    class S01,S02,S03,S04,S05,S06,S07,S08,S09,S10,S12 both
+    class S01,S02,S03,S04,S05,S06,S07,S08,S09,S10,S12,S15,S16,S17,S18,S19,S20,S21,S22,S23,S24,S25,S26,S27,S28 both
     class S11,S13 kconly
     class S14 iv
     class NA,NB,NC,ND,NE,NF note

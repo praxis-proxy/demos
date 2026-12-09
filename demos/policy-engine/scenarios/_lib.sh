@@ -223,6 +223,57 @@ show_last_audit() {
   fi
 }
 
+call_prompts_get() {
+  local user_token="$1"
+  local client_token="$2"
+  local prompt_name="$3"
+  local arguments_json="$4"
+
+  local body
+  body="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/get\",\"params\":{\"name\":\"$prompt_name\",\"arguments\":$arguments_json}}"
+  _print_response "$(_post_tool "$user_token" "$client_token" "$body")"
+}
+
+call_resources_read() {
+  local user_token="$1"
+  local client_token="$2"
+  local uri="$3"
+
+  local body
+  body=$(cat <<EOF
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "resources/read",
+  "params": {
+    "uri": "$uri"
+  }
+}
+EOF
+  )
+  _print_response "$(_post_tool "$user_token" "$client_token" "$body")"
+}
+
+# Run valkey-cli in the compose `valkey` service (the session store).
+valkey() {
+  (cd "$DEMO_DIR" && docker compose exec -T valkey valkey-cli "$@") | tr -d '\r'
+}
+
+# Every session-taint key in the store, sorted. Keys are
+# taint:v1:<hash of subject and session id>, so a scenario finds its own
+# session by comparing the keys before and after a call.
+taint_keys() {
+  valkey --scan --pattern 'taint:v1:*' | sort
+}
+
+# A prompt/resource feature (PPE v0.8.0, praxis#1583) stopped working.
+# Exit non-zero so the failure is visible.
+regression() {
+  local component="$1"
+  echo "  [REGRESSION: $component — expected to work since PPE v0.8.0]"
+  exit 1
+}
+
 step() {
   echo
   echo "============================================================"
