@@ -1,0 +1,5 @@
+# Logs, pid files and derived configs
+out/
+gateway/target/
+__pycache__/
+*.pyc

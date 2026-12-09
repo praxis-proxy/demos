@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+listeners:
+  - name: gateway
+    address: "127.0.0.1:8098"
+    protocol: http
+    filter_chains: [main]
+
+filter_chains:
+  - name: main
+    filters:
+      - filter: policy
+        # tools/gateway.sh copies config/ into out/ on every start, so a
+        # scenario can edit the working copies without touching the committed
+        # files.
+        config_path: ./out/policy.yaml
+        # The verification service runs on loopback, which policy callouts
+        # refuse by default. This permits every private destination, so it is
+        # for local use only.
+        allow_private_idp: true
+        # Each scenario caller names its own address in X-Forwarded-For, so two
+        # callers share one listener and one failure limiter. Trusting loopback
+        # is what lets them. In production, list only the proxies in front of
+        # the gateway that overwrite the header.
+        trusted_proxies: ["127.0.0.1/32"]
+
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: legacy-app
+
+      - filter: load_balancer
+        clusters:
+          - name: legacy-app
+            endpoints: ["127.0.0.1:9140"]
+
+insecure_options:
+  allow_private_endpoints: true # demo proxies to local backends
