@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Step 2's directory: the same users and the same hashes as config/htpasswd,
+# moved into records that can also carry roles and an expiry date. Every record
+# shares one cost profile (bcrypt, cost 10), or the file fails at load.
+users:
+  - username: alice
+    password_hash: "$2y$10$JsMpxcdwZMFijsIE1a2AhOkteYykvOReObLm8wzgfpaOzIettZUc6"
+    roles: [admin]
+  - username: bob
+    password_hash: "$2y$10$ICl/SsdBaA8w1bJQXvSjN.BxsDVfZMFB239ER2bTyX/dQW9KCzCzW"
+    roles: [viewer]
+  # A contractor whose access ended. The correct password is refused as expired.
+  - username: carol
+    password_hash: "$2y$10$7cwlGoGmTDMVFTxXy6ByDuNXg7mtXHqkRUUSP6yx53m3UjA4gIZSq"
+    roles: [viewer]
+    expires_at: 2026-01-31T23:59:59Z
