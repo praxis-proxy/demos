@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Demo API keys, by SHA-256 digest. The keys are `ent-<name>-demo`.
+keys:
+  - hash: "sha256:40ab83942d889b43fe378204485b8a98f514c9bd949d8bfa7c642b3dc4557ef4"
+    user: alice
+  - hash: "sha256:b3a191083a58626de39cea3de42d73290e6734591c5838076fc0229af1f50ee2"
+    user: bob
+  - hash: "sha256:eea4327c123cbecf6124be7a2bdc19b247fc26ebc7b33082765a48ba82e32c59"
+    user: carol
+  - hash: "sha256:4da26ff6e83f1fa39da4f8e9a33a054c513468203f13769c60943f9b53d9844e"
+    user: dave
+  - hash: "sha256:30fcbfc3e374c048909631209a4522cb40ca04b81e9f164d5e7b1369ac8ed76f"
+    user: erin
+  - hash: "sha256:efbeed31876db6fee53149d30ddf9e99ac026386a5f36110df37ac6cb2d8d0f4"
+    user: frank

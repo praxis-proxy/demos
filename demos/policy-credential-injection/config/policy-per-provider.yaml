@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# policy.yaml with the per-provider alias shape: each provider family's route
+# narrows to the one alias metering returns for that provider. Everything else
+# is the same. Scenario 12 runs against it.
+
+engine_settings:
+  dispatch: policy
+
+secrets:
+  providers:
+    # Stands in for a mounted Kubernetes Secret volume. tools/gateway.sh copies
+    # config/secrets here, so a scenario can rotate a key without touching the
+    # checked-in files.
+    mounts: { kind: file, base_dir: ./out/secrets }
+    env: { kind: env }
+  values:
+    openai_default: { provider: mounts, ref: openai-provider/token }
+    # A second key for the same OpenAI reference. The path still ends in the
+    # reference's <name>/<key>.
+    openai_daybreak: { provider: mounts, ref: daybreak/openai-provider/token }
+    anthropic_default: { provider: mounts, ref: anthropic-provider/api-key }
+    # The gateway's own credential for the metering service.
+    metering-token: { provider: env, ref: METERING_TOKEN }
+
+plugins:
+  # Who is calling. Sets subject.id and nothing about entitlements.
+  - name: api-keys
+    kind: identity/api-key
+    hooks: [identity.resolve]
+    on_error: fail
+    config:
+      credential: { kind: header, name: Authorization }
+      prefix: "Bearer ent-"
+      provider:
+        kind: file
+        path: ./config/keys.yaml
+        index: sha256
+      record_map:
+        subject:
+          id: user
+
+  # Which provider keys that caller is entitled to.
+  - name: entitlement
+    kind: metadata/http
+    hooks: [metadata.fetch]
+    mode: sequential
+    # A failed fetch denies the request.
+    on_error: fail
+    capabilities:
+      - perform_http
+      - read_subject
+      - read_secret:metering-token
+    config:
+      request:
+        method: GET
+        url: http://localhost:9140
+        insecure_http: true # localhost dev, never production
+        path_segments: [v1, entitlements, "{subject.id}"]
+        attempt_timeout_milliseconds: 500
+        total_timeout_milliseconds: 1200
+      auth:
+        kind: shared_secret
+        scheme: bearer
+        secret: metering-token
+      cache:
+        key: [subject.id]
+        scope:
+          principal: subject.id
+          tenant:
+            invariant: true
+            reason: the demo has one tenant
+          credential: secret.metering-token
+        # How long an entitlement change can take to apply.
+        ttl_seconds: 5
+
+global:
+  authentication:
+    - api-keys
+  assertions:
+    request:
+      credential:
+        # Each row pairs a reference a router may name with a declared secret,
+        # the clusters it may reach and how it is sent. Two rows share the
+        # OpenAI reference: the caller's entitlement decides between them.
+        mapping:
+          - ref: { kubernetes_secret: { name: openai-provider, namespace: grid, key: token } }
+            secret: openai_default
+            clusters: [openai]
+            present: bearer
+          - ref: { kubernetes_secret: { name: openai-provider, namespace: grid, key: token } }
+            secret: openai_daybreak
+            clusters: [openai]
+            present: bearer
+          - ref: { kubernetes_secret: { name: anthropic-provider, namespace: grid, key: api-key } }
+            secret: anthropic_default
+            clusters: [anthropic]
+            present: { api_key: x-api-key }
+  defaults:
+    # Every llm: route stacks onto these steps.
+    llm:
+      authorization:
+        pre_invocation:
+          - "require(authenticated)"
+          - "fetch(entitlement)"
+          - "require(metadata.entitlement.hasAccess)"
+
+routes:
+  # Each route opts in to the keys its provider may use.
+  - llm: "gpt-*"
+    assertions: { request: { credential: { allow: [openai_default, openai_daybreak] } } }
+    authorization:
+      pre_invocation:
+        - restrict: { allow_credentials: metadata.entitlement.providerKeyAliases.openai }
+  - llm: "claude-*"
+    assertions: { request: { credential: { allow: [anthropic_default] } } }
+    authorization:
+      pre_invocation:
+        - restrict: { allow_credentials: metadata.entitlement.providerKeyAliases.anthropic }
+  # An in-cluster model that needs no key. The caller's credentials are still
+  # removed.
+  - llm: "granite-*"
+    assertions: { request: { credential: { allow: [], allow_uncredentialed: true } } }
+  - llm: "legacy-*"
+    assertions: { request: { credential: { allow: [openai_default] } } }
