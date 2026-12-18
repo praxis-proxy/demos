@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# praxis.yaml, with the per-provider policy (config/policy-per-provider.yaml).
+
+listeners:
+  - name: gateway
+    address: "127.0.0.1:8098"
+    filter_chains: [main]
+
+filter_chains:
+  - name: main
+    filters:
+      # The body's model, promoted to X-Model. A caller's own X-Model is
+      # replaced.
+      - filter: model_to_header
+        header: X-Model
+
+      # Picks the provider for the model and publishes a route decision: the
+      # cluster and the Kubernetes Secret reference that provider needs. It
+      # names a reference, never a key, and knows nothing about entitlements.
+      - filter: intelligent_route
+        local_site: site-a
+        model_header: X-Model
+        clusters: [openai, anthropic, local]
+        candidates:
+          - kind: inference_model
+            name: gpt-4o
+            site: site-a
+            cluster: openai
+            credential:
+              strategy: bearer_token
+              secretRef: { name: openai-provider, namespace: grid, key: token }
+          - kind: inference_model
+            name: claude-sonnet
+            site: site-a
+            cluster: anthropic
+            credential:
+              strategy: apikey
+              secretRef: { name: anthropic-provider, namespace: grid, key: api-key }
+          # Keyless: the router names no credential.
+          - kind: inference_model
+            name: granite-local
+            site: site-a
+            cluster: local
+          # Names a Secret the policy does not declare. Its file exists under
+          # the mount, and is still never read.
+          - kind: inference_model
+            name: legacy-model
+            site: site-a
+            cluster: openai
+            credential:
+              strategy: bearer_token
+              secretRef: { name: legacy-provider, namespace: grid, key: token }
+
+      # Authorizes while the body is read, before routing: identity, the
+      # entitlement fetch, and the keys this caller may use. After the router,
+      # binds the one allowed key for the provider it chose.
+      - filter: policy
+        config_path: ./config/policy-per-provider.yaml
+        # The metering service runs on loopback, which policy callouts refuse
+        # by default. This permits every private destination; local use only.
+        allow_private_idp: true
+        secrets:
+          # Re-read file secrets every 5s and soon after a file changes.
+          refresh_interval_secs: 5
+          watch_files: true
+
+      - filter: load_balancer
+        clusters:
+          - name: openai
+            endpoints: ["127.0.0.1:9141"]
+          - name: anthropic
+            endpoints: ["127.0.0.1:9142"]
+          - name: local
+            endpoints: ["127.0.0.1:9143"]
+
+insecure_options:
+  allow_private_endpoints: true # demo proxies to local backends

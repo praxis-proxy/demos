@@ -1,0 +1,7 @@
+# Logs, pid files, the runtime secrets copy and the installed gateway
+out/
+gateway/bin/
+gateway/target/
+gateway/.crates*
+__pycache__/
+*.pyc
