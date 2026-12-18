@@ -16,9 +16,6 @@ This is the design from
 built in praxis-proxy/policy#446, praxis-proxy/praxis#1801 and
 praxis-proxy/ai#2500.
 
-> praxis-proxy/ai#2500 is not merged yet. The gateway is the stock `praxis-ai`
-> server built from that PR's head; see [Build](#build).
-
 ## How it works
 
 ```text
@@ -221,18 +218,15 @@ PPE guide,
 
 ## Build
 
-`tools/gateway.sh build` installs the `praxis-ai` server at the commit in
-[gateway/REV](gateway/REV), the head of praxis-proxy/ai#2500 on the
-`araujof/praxis-ai` fork:
+`tools/gateway.sh build` installs the stock `praxis-ai` server at the
+praxis-proxy/ai `main` commit in [gateway/REV](gateway/REV):
 
 ```bash
-cargo install --locked --git https://github.com/araujof/praxis-ai --rev "$(cat gateway/REV)" \
+cargo install --locked --git https://github.com/praxis-proxy/ai --rev "$(cat gateway/REV)" \
   praxis-ai-proxy --bin praxis-ai --root gateway
 ```
 
-That commit's `Cargo.lock` takes Praxis from `main`, where praxis-proxy/praxis#1801
-landed, and the policy engine from `main`, where praxis-proxy/policy#446 landed.
-When #2500 merges, point `REV` and the URL at praxis-proxy/ai.
+To move to a newer `main`, write its commit to `REV`; the next build picks it up.
 
 ## Limits
 

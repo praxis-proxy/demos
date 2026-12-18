@@ -16,7 +16,7 @@ set -euo pipefail
 DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$DEMO_DIR/gateway/bin/praxis-ai"
 STAMP="$DEMO_DIR/gateway/bin/.rev"
-REPO="https://github.com/araujof/praxis-ai"
+REPO="https://github.com/praxis-proxy/ai"
 PIDFILE="$DEMO_DIR/out/gateway.pid"
 LOG="$DEMO_DIR/out/gateway.log"
 cd "$DEMO_DIR"
