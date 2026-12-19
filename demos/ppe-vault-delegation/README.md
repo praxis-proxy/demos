@@ -37,7 +37,7 @@ preferred. The endpoint accepts `Authorization: Bearer <token>`.
 ## Prerequisites
 
 - Docker with Compose v2
-- Rust 1.96 (`rustup toolchain install 1.96.0`) and Cargo
+- Rust 1.100.1 (`rustup toolchain install 1.100.1`) and Cargo
 - `curl`, `git`, `jq`, `openssl`, and Python 3
 - Optional: GitHub CLI (`gh`) already authenticated
 - Loopback ports `8090`, `8200`, and `9100` available
