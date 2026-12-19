@@ -42,7 +42,7 @@ if [ "$profile" = "release" ]; then
   args+=(--release)
 fi
 
-(cd "$GATEWAY_DIR" && rustup run 1.96.0 cargo build "${args[@]}") >&2
+(cd "$GATEWAY_DIR" && rustup run 1.100.1 cargo build "${args[@]}") >&2
 binary="$GATEWAY_DIR/target/$profile/ppe-vault-demo-gateway"
 [ -x "$binary" ] || { printf 'gateway binary missing: %s\n' "$binary" >&2; exit 1; }
 printf '%s\n' "$binary"
