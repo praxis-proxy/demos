@@ -191,9 +191,10 @@ plugins are unpublished. `build-gateway.sh` resolves it, first match wins:
 | a sibling `praxis-policy` | Used when there is one. |
 | default | Clones `PPE_GIT_URL` at `PPE_GIT_REF`, the tag in `DEFAULT_PPE_REF`. |
 
-Keep that checkout on the tag matching the engine release praxis depends on. A
-checkout on some other branch links its `praxis-policy-core` against the
-published rest of the engine.
+The gateway locks Policy 0.4.1, so the default clone uses `v0.4.1`. If
+`gateway/.policy` already exists, check it for local changes before switching
+to that tag. For a fresh setup, you can also point `PPE_DIR` at a matching
+checkout.
 
 ```bash
 ./restart.sh                                  # nothing to set
@@ -505,7 +506,8 @@ differ.
 ### Prompt and resource responses
 
 Scenarios 18, 19, 22, 23, 25, 26 and 27 read the prompt or resource payload
-itself, not only the caller's identity. They need two pieces, both in place:
+itself. These scenarios require a newer gateway than the default build with
+Policy 0.4.1. Build the gateway with both of the following dependencies.
 
 1. **PPE v0.8.0+**: projects `ResourceRef` as `args`, and `Resource` and
    `PromptResult` as `result`, then writes changes back.

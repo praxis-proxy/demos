@@ -33,6 +33,10 @@ three primitives. Only the route key and the hook name differ:
 
 ## Before you start
 
+The default gateway uses Policy 0.4.1. Scenarios 18, 19, 22, 23, 25, 26 and 27
+require a newer gateway with both dependencies listed under [Limits](#limits).
+Changing the plugin checkout alone produces incompatible Policy crates.
+
 1. Work from the demo folder:
    ```bash
    cd demos/demos/policy-engine
