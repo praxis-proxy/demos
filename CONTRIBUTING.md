@@ -9,40 +9,60 @@ https://github.com/praxis-proxy/conventions/blob/main/docs/conventions.md
 
 ## Getting Started
 
-1. Fork the repository and clone your fork
-2. Install pre-commit hooks: `make setup-hooks`
-3. Build and test: `make build && make test`
-4. Run every gate locally before pushing: `make all`
+1. Fork the repository, clone your fork and create a branch.
+2. Choose a demo from the [demo index]. Each demo has its own prerequisites
+   and run instructions in `demos/<name>/README.md`.
+3. Run the affected demo and its checks locally. Compare the result with
+   the behavior described in its README and report what you verified in
+   your pull request.
 
-Requirements are listed in [docs/development.md].
+For example, run these [CI checks] for the [Grid GLB demo] from the repository
+root. They check shell syntax and the presence of the Forge configuration
+without starting any clusters. Follow the demo's README to verify routing.
 
-[docs/development.md]: docs/development.md
+```console
+bash -n scripts/run-grid-demo.sh
+bash -n demos/grid-glb-demo/run.sh
+test -f demos/grid-glb-demo/forge.yaml
+```
+
+For a new demo, put the scripts and configuration in `demos/<name>/`. Include
+a README with setup steps, expected results and any cleanup instructions.
+Add the demo to the [demo index] and follow the [media guidelines].
+
+[demo index]: README.md
+[Grid GLB demo]: demos/grid-glb-demo/README.md
+[CI checks]: .github/workflows/demo-contract.yaml
+[media guidelines]: README.md#media-and-large-files
 
 ## Picking Up an Issue
 
-Only issues a maintainer has triaged (given a milestone
-and added to a project board) are open for contributors
-to take, and only at `Medium` or `Low` priority. Urgent
-and high-priority work is assigned by maintainers. If you
-self-assign something outside these rules, a bot unassigns
-it and points you back here. See [Picking Up Work] for the
-full policy.
+Look for an unassigned [issue] with a milestone, a project board and
+`Medium` or `Low` priority. Maintainers assign `Urgent` and `High` work.
+If triage is incomplete or the priority is unclear, ask a maintainer.
 
-[Picking Up Work]: docs/development.md#picking-up-work
+Check the discussion and open pull requests for work already underway.
+If the issue is available, comment with your plan and assign yourself.
+If you lack permission, ask a maintainer to assign you. The [triage workflow]
+updates labels only.
+
+[issue]: https://github.com/praxis-proxy/demos/issues
+[triage workflow]: .github/workflows/issue-triage.yaml
 
 ## Larger Changes
 
-Features that span multiple PRs, introduce new
-architectural patterns, or affect the public interface
-go through the [proposal process].
+Start with an [issue] describing what you want to change and why. Wait for
+maintainers to accept it before implementing the change. If they add
+`triage/needs-proposal`, follow the [proposal process] first.
 
-[proposal process]: https://github.com/praxis-proxy/enhancements/blob/main/docs/process.md
+[proposal process]:
+https://github.com/praxis-proxy/enhancements/blob/main/docs/process.md
 
 ## Pull Request Guidelines
 
 Follow the shared [PR conventions] when preparing a pull request.
 
-- A maximum added lines count of production code (tests, docs, examples excluded)
+- At most 750 added lines of production code, subject to the shared exclusions
 - A `Signed-off-by` trailer on every commit (`git commit -s`)
 - Cryptographically signed commits (GPG or SSH)
 - Human authorship: commits authored or signed-off by tools are rejected
