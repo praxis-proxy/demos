@@ -11,6 +11,12 @@ of a rotated key is also accepted for ROTATION_GRACE_SECS, default 150 s, becaus
 only after the kubelet projects it). Missing or wrong credential -> 401 (OpenAI-style error). Valid -> the request is forwarded
 UNCHANGED to ollama (minus the credential headers) and the real response is passed through untouched.
 
+Fail-closed staleness bound: when Secret reads keep failing, the last loaded key-set is accepted only for
+KEYS_MAX_STALE_SECS (default 300 s) past its last successful read — then every credential-bearing request answers
+503 instead. Without the bound a superseded key could stay valid for as long as the read failure lasts; with it, the
+worst case is a bounded window (the kubelet projects a rotated Secret within ~1 min, so the bound sits well above
+the normal refresh cadence and never trips in healthy operation).
+
   GET  /debug/last    last 20 requests: time, method, path, model, auth verdict, which header carried the key,
                       presence + 10-char sha256 fingerprint of `authorization` and `x-api-key` (never the value),
                       and the x-maas-* / x-ai-* / x-praxis-* headers that arrived
@@ -23,11 +29,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 UPSTREAM = (os.environ.get("UPSTREAM_HOST", "ollama-b.providers.svc.cluster.local"), int(os.environ.get("UPSTREAM_PORT", "11434")))
 SECRET_NS, SECRET_NAME = os.environ.get("SECRET_NS", "ppe"), os.environ.get("SECRET_NAME", "provider-credentials")
 GRACE = float(os.environ.get("ROTATION_GRACE_SECS", "150"))
+# Max age of the loaded key-set without a successful re-read before the proxy
+# stops accepting anything (503): a superseded key must not stay valid for an
+# unbounded disruption. 300 s sits above the kubelet's ~1-minute Secret
+# projection cadence (and the gateway's 60 s re-read), so healthy rotation
+# never trips it.
+MAX_STALE = float(os.environ.get("KEYS_MAX_STALE_SECS", "300"))
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 LOG, LOCK = [], threading.Lock()
 KEYS = {"at": 0.0, "current": {}, "previous": {}}   # key name -> value ; previous: key name -> (value, until)
 HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate"}
 WATCH = ("x-maas-", "x-ai-", "x-praxis", "x-forwarded", "x-request-id")
+
+
+class StaleKeys(RuntimeError):
+    """The loaded key-set is older than KEYS_MAX_STALE_SECS without a successful read."""
 
 
 def fp(v):
@@ -56,6 +72,11 @@ def accepted_keys():
                 KEYS["current"], KEYS["at"] = fresh, now
             except Exception as e:  # keep the last known keys; never fail open
                 print(f"secret read failed: {e}", flush=True)
+        # Staleness bound: a key-set older than MAX_STALE without a successful
+        # re-read fails closed, so a superseded key cannot outlive a lasting
+        # read failure (grace keys included).
+        if now - KEYS["at"] > MAX_STALE:
+            raise StaleKeys(f"no successful Secret read for {int(now - KEYS['at'])}s (bound {int(MAX_STALE)}s); failing closed")
         vals = set(KEYS["current"].values())
         vals |= {v for v, until in KEYS["previous"].values() if until > now}
         return {v for v in vals if v}
@@ -94,7 +115,10 @@ class H(BaseHTTPRequestHandler):
             presented.append(("x-api-key", xkey))
         if auth and auth.lower().startswith("bearer "):
             presented.append(("authorization", auth[7:].strip()))
-        keys = accepted_keys()
+        try:
+            keys = accepted_keys()
+        except StaleKeys as e:
+            return self._json(503, {"error": {"message": f"keyed-ollama: {e}", "type": "server_error", "code": "key_source_stale"}})
         via = next((h for h, v in presented if v in keys), None)
         creds = {}
         if auth is not None:

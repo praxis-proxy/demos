@@ -42,7 +42,14 @@ _check "the new fingerprint reached the bind (the file provider re-read the Secr
 _check "no pod restart (start time unchanged)" "$before" "$after"
 
 step "Restore the canonical value"
-KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$pre_val" >/dev/null 2>&1 || true
-NOTE "restored llama_default to $pre_val (the projection lands in the background; the next binds pick it up)"
+# Restoration is a checked outcome, not a footnote: if it fails to commit, the
+# rotated value stays live (and the next run reads it as its baseline).
+if KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$pre_val" >/dev/null 2>&1; then
+  NOTE "restored llama_default to $pre_val (the projection lands in the background; the next binds pick it up)"
+else
+  rc=$?
+  _check "the canonical llama_default is restored (rotate-secret.sh)" 0 "$rc"
+  NOTE "the cluster keeps the ROTATED llama_default; re-run the restoration before the next run"
+fi
 
 finish

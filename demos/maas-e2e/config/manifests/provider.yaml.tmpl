@@ -39,8 +39,10 @@ spec:
           until ollama list >/dev/null 2>&1; do sleep 1; done
           echo "pulling ${MODEL}"
           until ollama pull "${MODEL}"; do echo "pull failed, retrying in 5s"; sleep 5; done
-          ollama cp "${MODEL}" "${ALIAS}" || true
+          until ollama cp "${MODEL}" "${ALIAS}"; do echo "alias cp failed, retrying in 5s"; sleep 5; done
           ollama run "${MODEL}" "hi" >/dev/null 2>&1 || true   # warm the model into memory
+          # Readiness marker only AFTER the alias exists: gateway requests
+          # use the ${ALIAS} name, so a Ready pod without it would fail them.
           touch /tmp/ready
           echo "ready: ${MODEL} (alias ${ALIAS})"
           wait $pid

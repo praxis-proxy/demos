@@ -3,8 +3,12 @@
 
 # The mock MaaS API deployment. tools/up.sh creates ConfigMaps `mock-maas-src`
 # (services/maas_api.py) and `mock-maas-data` (services/api-keys.json,
-# services/subscriptions.json as the static fallback) and seds the source
-# checksum into CHECKSUM.
+# services/subscriptions.json as the fixture table) and seds the source
+# checksum into CHECKSUM. The subscription source is the live Subscription CRs
+# read from the Kubernetes API; when that read fails the mock answers 503
+# (fail closed — the gateway's on_error: fail denies). Serving the fixture
+# table instead is an explicit opt-in, NOT set by the demo:
+#   kubectl -n maas set env deploy/mock-maas MAAS_FIXTURE_FALLBACK=1
 apiVersion: v1
 kind: Namespace
 metadata: { name: maas }
@@ -53,6 +57,10 @@ spec:
         command: ["python3", "-u", "/app/maas_api.py"]
         env:
         - { name: MAAS_NAMESPACE, value: maas }
+        # MAAS_FIXTURE_FALLBACK=1 opts into serving the fixture table when the
+        # Kubernetes API is unreachable (default: fail closed — 503 — so a
+        # live withdrawal cannot be resurrected by the fixtures).
+        # - { name: MAAS_FIXTURE_FALLBACK, value: "1" }
         ports:
         - { containerPort: 8080, name: http }
         readinessProbe:

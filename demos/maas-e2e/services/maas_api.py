@@ -10,14 +10,18 @@ POST /internal/v1/subscriptions/select  {"groups": [...], "username": "...", "re
     -> 200 {"name" (= spec.id, e.g. SUBID1), "crName", "namespace", "phase", "accessAllowed", "credentials" (declared secret
        names the subscription may use), "resolvedModel", "deletionTimestamp", "error", "message", "tokenRateLimits"}
 GET  /health
-GET  /debug/subscriptions               what the server currently sees (live CR list or static fallback)
+GET  /debug/subscriptions               what the server currently sees (live CR list; 503 when the live read fails
+                                         and the fixture fallback is not opted in; static fixtures when it is)
 GET  /debug/calls                       per-endpoint call counters + the last 50 requests
 POST /debug/reset                       clear counters
 
 API keys come from a JSON file (default /etc/maas/api-keys.json, mounted from a ConfigMap).
-Subscriptions are read live from the Kubernetes API (maas.opendatahub.io Subscription CRs) with a short cache;
-if the API is unreachable the server falls back to the static table in the same ConfigMap (subscriptions-fallback.json)
-and says so in /debug/subscriptions ("source").
+Subscriptions are read live from the Kubernetes API (maas.opendatahub.io Subscription CRs) with a short cache.
+FAIL-CLOSED POSTURE: when that live read fails, select answers 503 (the gateway's on_error: fail then denies) —
+an unavailable authority is not an affirmative grant, so a live withdrawal cannot be resurrected from the static
+fixture table. Serving the fixtures anyway is an explicit opt-in: MAAS_FIXTURE_FALLBACK=1 (off by default; the
+demo's manifests do not set it) answers from the static table in the same ConfigMap (subscriptions-fallback.json)
+and says so in /debug/subscriptions ("source": "static-fallback").
 """
 import json, os, ssl, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,11 +31,19 @@ FALLBACK_FILE = os.environ.get("MAAS_SUBS_FALLBACK_FILE", "/etc/maas/subscriptio
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 CACHE_TTL = float(os.environ.get("MAAS_SUBS_TTL", "2"))
 CR_PATH = "/apis/maas.opendatahub.io/v1alpha1/namespaces/" + os.environ.get("MAAS_NAMESPACE", "maas") + "/subscriptions"
+# Explicit opt-in to serve the static fixture table when the Kubernetes API is
+# unreachable (a fixture-only demo sets it on the mock's Deployment). Off by
+# default: a live read failure then fails closed (503) instead.
+FIXTURE_FALLBACK = os.environ.get("MAAS_FIXTURE_FALLBACK", "").lower() in ("1", "true", "yes")
 
 LOCK = threading.Lock()
 COUNTS = {}
 RECENT = []
 _cache = {"at": 0.0, "subs": [], "source": "none"}
+
+
+class LiveReadError(RuntimeError):
+    """The live Subscription CR read failed and the fixture fallback is off."""
 
 
 def log_call(path, body):
@@ -82,6 +94,11 @@ def subscriptions():
     try:
         subs, source = live_subscriptions(), "kubernetes-api"
     except Exception as e:  # noqa: BLE001
+        # Fail closed: an unreachable Kubernetes API must not resurrect a
+        # withdrawn entitlement from the fixture table (only the explicit
+        # MAAS_FIXTURE_FALLBACK opt-in may serve the fixtures).
+        if not FIXTURE_FALLBACK:
+            raise LiveReadError(f"subscription CR read failed: {e}") from e
         print(f"subscription CR read failed ({e}); using static fallback", file=sys.stderr, flush=True)
         subs, source = [normalize(i) for i in load_json(FALLBACK_FILE)["items"]], "static-fallback"
     with LOCK:
@@ -90,9 +107,13 @@ def subscriptions():
 
 
 def model_ref(sub, requested):
+    # A `:tag` spelling (`llama3.2:1b`) resolves to the base model's ref —
+    # strip the tag before the modelRefs comparison, mirroring how real MaaS
+    # modelRefs resolve deployments. Exact spellings still match first.
+    names = {requested, requested.rsplit(":", 1)[0]} if ":" in requested else {requested}
     for m in sub["modelRefs"]:
         name = m.get("name", "")
-        if requested in (name, f"{m.get('namespace', sub['namespace'])}/{name}"):
+        if names & {name, f"{m.get('namespace', sub['namespace'])}/{name}"}:
             return m
     return None
 
@@ -172,7 +193,10 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/health":
             return self._send(200, {"status": "ok"})
         if self.path == "/debug/subscriptions":
-            subs, source = subscriptions()
+            try:
+                subs, source = subscriptions()
+            except LiveReadError as e:
+                return self._send(503, {"source": "unavailable", "items": [], "error": str(e)})
             return self._send(200, {"source": source, "items": subs})
         if self.path == "/debug/calls":
             with LOCK:
@@ -193,7 +217,13 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, validate(body))
         if self.path == "/internal/v1/subscriptions/select":
             log_call(self.path, body)
-            return self._send(200, select(body))
+            try:
+                result = select(body)
+            except LiveReadError as e:
+                # Fail closed: the gateway's on_error: fail denies on the 503,
+                # so an unreachable authority can never grant entitlement.
+                return self._send(503, {"error": "subscription_source_unavailable", "message": str(e)})
+            return self._send(200, result)
         self._send(404, {"error": "not found"})
 
     def log_message(self, fmt, *args):

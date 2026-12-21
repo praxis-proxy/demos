@@ -1,5 +1,5 @@
 {
-  "_comment": "SPDX-License-Identifier: Apache-2.0 | Copyright (c) 2026 Praxis Contributors — the mock MaaS API's static fallback, mirroring config/manifests/subscriptions.yaml for the rare case the Kubernetes API is unreachable.",
+  "_comment": "SPDX-License-Identifier: Apache-2.0 | Copyright (c) 2026 Praxis Contributors — the mock MaaS API's static fixture table, mirroring config/manifests/subscriptions.yaml. Served only when MAAS_FIXTURE_FALLBACK=1 opts in and the Kubernetes API is unreachable; by default a failed live read fails closed (503).",
   "apiVersion": "v1",
   "kind": "List",
   "items": [

@@ -20,7 +20,7 @@ set -euo pipefail
 DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DEMO_DIR"
 
-for tool in podman kind kubectl helm jq envsubst perl git yq shasum; do
+for tool in podman kind kubectl jq envsubst perl git yq shasum; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }
 done
 

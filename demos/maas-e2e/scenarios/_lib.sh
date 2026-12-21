@@ -64,7 +64,26 @@ gwlog() { $K -n ppe logs deploy/ppegw --tail=20000 2>/dev/null | sed 's/\x1b\[[0
 # API server did not authenticate the token"); a fallback to the kube branch
 # for an API-key request would produce one. Successful reviews are silent —
 # absence of new lines is the "callout log stays empty" property.
-tr_count() { $K -n ppe logs deploy/ppegw 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -c 'token_review' || true; }
+# Fail-closed: a failed log read returns 1 with no count — an unreadable log
+# must not read as "zero TokenReview calls".
+tr_count() {
+  local out
+  out="$($K -n ppe logs deploy/ppegw 2>/dev/null)" || return 1
+  sed 's/\x1b\[[0-9;]*m//g' <<<"$out" | grep -c 'token_review' || true
+}
+# The before/after snapshot helper for the "TokenReview never ran" claims: a
+# failed snapshot records a failed check (scenarios run without errexit, so
+# the nonzero return alone would be silent) and yields a per-label marker, so
+# two failed snapshots cannot pass an n0==n1 equality comparison.
+tr_snap() { # label
+  local out
+  if out="$(tr_count)"; then
+    printf '%s' "$out"
+  else
+    _check "the TokenReview log snapshot '$1' is readable" ok "kubectl logs failed"
+    printf 'UNREADABLE(%s)' "$1"
+  fi
+}
 # newest pod's start time — during a rollout the terminating old pod can sort
 # first in `get pod` output, so `.items[0]` is not the pod under test.
 pod_start_time() { $K -n ppe get pod -l app=ppegw -o json 2>/dev/null | jq -r '[.items[].status.startTime] | max // empty'; }

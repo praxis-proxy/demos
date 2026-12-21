@@ -13,12 +13,15 @@
 set -uo pipefail
 source "$(dirname "$0")/_lib.sh"
 
-step "Warm-up: carol's llama request window is known-fresh (a 429 here means it was warm)"
+step "Warm-up: carol's llama request window is known-fresh"
 c0="$(code gateway --carol --chat llama3.2 --max-tokens 16)"
 if [ "$c0" = 429 ]; then
-  NOTE "(carol's request window was warm from an earlier run; waiting it out)"
-  wait_past 61 "$(now_ts)"
+  NOTE "(carol's request window was warm from an earlier run)"
 fi
+# Wait out the window after warm-up REGARDLESS of its outcome: even a 200
+# warm-up spends one of carol's 3/min ticks, and the status+completion pair
+# below must land in a fresh window (deterministic after any earlier run).
+wait_past 61 "$(now_ts)"
 
 step "THE HEADLINE: carol's llama3.2 chat runs REAL inference through the keyed proxy with the bound key"
 dflt="$(provider_key llama_default)"; fdef="$(key_fp "$dflt")"

@@ -719,8 +719,13 @@ groups:
 
 routes:
   # --- Slices 2/3: the model routes (llm: selects on meta.entity_name, which
-  # the host sets from the request body's top-level `model`). ------------------
-  - llm: llama3.2
+  # the host sets from the request body's top-level `model`). The match is
+  # EXACT (verified against PPE 0.9.0: a plain name is a wildmatch pattern
+  # with no wildcards; tags are not normalized), so the publisher's tagged
+  # spellings are listed beside the base names — and the mock strips a `:tag`
+  # before its modelRefs comparison, so a tagged request resolves to the base
+  # model's subscription. ------------------------------------------------------
+  - llm: [llama3.2, "llama3.2:1b"]
     # THE CREDENTIALED HEADLINE ROUTE: the publisher's llama3.2/llama3.2:1b
     # candidates route to the keyed-ollama proxy and declare the llama_default
     # reference, so every decision on this route requires one of the two
@@ -773,7 +778,7 @@ routes:
           allow: []
           allow_uncredentialed: true
 
-  - llm: qwen2.5
+  - llm: [qwen2.5, "qwen2.5:0.5b"]
     # NOT opted in — the untouched contrast: a route that did not opt in
     # produces no plan, so the caller's Authorization passes through
     # untouched (the documented opt-in semantics; the same keyless publisher

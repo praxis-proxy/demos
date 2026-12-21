@@ -93,7 +93,14 @@ ARGS=(-sS -m "${TIMEOUT:-120}" -w '\n__CODE__%{http_code}')
 [ -n "$METHOD" ] && ARGS+=(-X "$METHOD")
 [ -n "$DATA" ] && ARGS+=(--data "$DATA")
 [ "${HEADERS:-0}" = 1 ] && ARGS+=(-i)
-OUT=$($K -n toolbox exec deploy/toolbox -- curl "${ARGS[@]}" ${HDR[@]+"${HDR[@]}"} "$@" "$BASE$PATH_" 2>&1)
+OUT="$($K -n toolbox exec deploy/toolbox -- curl "${ARGS[@]}" ${HDR[@]+"${HDR[@]}"} "$@" "$BASE$PATH_" 2>&1)"; EXEC_RC=$?
 CODE="${OUT##*__CODE__}"; BODY="${OUT%$'\n'__CODE__*}"
 if [ "${QUIET:-0}" = 1 ]; then echo "$CODE"; else echo "HTTP $CODE"; echo "$BODY"; fi
+# The execution status is independent of the HTTP status: a curl/kubectl
+# failure (truncated body, exec error) must fail the call even when the
+# partial output still ends in a __CODE__2xx marker.
+if [ "$EXEC_RC" != 0 ]; then
+  echo "request execution failed (exit $EXEC_RC)" >&2
+  exit "$EXEC_RC"
+fi
 [[ "$CODE" == 2* ]]

@@ -59,7 +59,7 @@ for d in "toolbox deploy/toolbox" "providers deploy/httpbin" "providers deploy/m
 done
 [ "${SKIP_KEYCLOAK:-0}" = 1 ] || $K -n keycloak rollout status deploy/keycloak --timeout=300s
 
-if [ "${SKIP_GATEWAY:-0}" != 1 ]; then echo "[up] gateway"; "$HERE/redeploy.sh"; fi
+if [ "${SKIP_GATEWAY:-0}" != 1 ]; then echo "[up] gateway"; SKIP_KEYCLOAK="${SKIP_KEYCLOAK:-0}" "$HERE/redeploy.sh"; fi
 
 if [ "${SKIP_PROVIDERS:-0}" != 1 ]; then
   echo "[up] waiting for the ollama pods (model pull; up to 20 min on a first run)"

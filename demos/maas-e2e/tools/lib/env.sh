@@ -8,7 +8,13 @@ export KIND_EXPERIMENTAL_PROVIDER=podman
 
 DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CLUSTER="${CLUSTER:-maas-ppe}"
-CTX="${KUBE_CONTEXT:-kind-$CLUSTER}"
+# Hard-bound to the kind context: setup and teardown must never operate on a
+# cluster other than the one kind creates/deletes by name (a stray current or
+# overridden context must not point kubectl elsewhere). kind itself manages
+# this context entry in the kubeconfig — up.sh's `kind create cluster` writes
+# it, down.sh's `kind delete cluster` removes it — and every kubectl in the
+# demo goes through $K below, never through the current context.
+CTX="kind-$CLUSTER"
 WORK="$DEMO_DIR/work"
 BUILD="$WORK/build"
 REPOS_DIR="${REPOS_DIR:-$(cd "$DEMO_DIR/../../.." 2>/dev/null && pwd)}"

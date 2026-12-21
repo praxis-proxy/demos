@@ -36,16 +36,22 @@ B="$BUILD/praxis-ai2"; rm -rf "$B"; mkdir -p "$B/praxis-ai"
 
 AI_REV="$(tr -d '[:space:]' <"$DEMO_DIR/gateway/REV")"
 PRAXIS_REV="$(tr -d '[:space:]' <"$DEMO_DIR/gateway/PRAXIS_REV")"
-[ -d "$PRAXIS_AI_REPO/.git" ] || { echo "praxis-ai checkout not found at $PRAXIS_AI_REPO" >&2; \
+# Accept any Git checkout form (a linked worktree's .git is a FILE, so a -d
+# test rejects it); `git archive` works for both.
+git -C "$PRAXIS_AI_REPO" rev-parse --git-dir >/dev/null 2>&1 || { echo "praxis-ai checkout not found at $PRAXIS_AI_REPO" >&2; \
   echo "clone praxis-proxy/ai and point PRAXIS_AI_REPO at it (the build reads revision $AI_REV)" >&2; exit 1; }
 git -C "$PRAXIS_AI_REPO" archive "$AI_REV" | tar -x -C "$B/praxis-ai"
 T="$B/praxis-ai/Cargo.toml"
 APPLIED=""; PASSED=""
 
 # The ppe version Praxis core requires at the pinned revision. Fall back to
-# the recorded value when no praxis checkout is at hand (the build works
-# either way; only the message differs).
-WANT_PPE="$(git -C "$PRAXIS_REPO" show "$PRAXIS_REV:Cargo.toml" 2>/dev/null | sed -n 's/^ppe = { version = "\([^"]*\)".*/\1/p' | head -1)"
+# the recorded value when no praxis checkout is at hand (the documented
+# prerequisites ship only praxis-ai; the build works either way, only the
+# message differs). The probe must not abort the script under set -e.
+WANT_PPE=""
+if git -C "$PRAXIS_REPO" rev-parse --git-dir >/dev/null 2>&1; then
+  WANT_PPE="$(git -C "$PRAXIS_REPO" show "$PRAXIS_REV:Cargo.toml" 2>/dev/null | sed -n 's/^ppe = { version = "\([^"]*\)".*/\1/p' | head -1)" || true
+fi
 if [ -z "$WANT_PPE" ]; then
   WANT_PPE="0.9.0"
   echo "[build] note: reading the ppe pin from $PRAXIS_REPO failed; using the recorded $WANT_PPE"

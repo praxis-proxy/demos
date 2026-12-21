@@ -113,7 +113,9 @@ for num in $SELECTED; do
     01|02|03|04|05|06|07|08|09) run_scenario "$num";;
     10) ac10;;
     11) ac11;;
-    *) echo "unknown check $num" >&2;;
+    # An unknown check must FAIL the run (not pass on the strength of the
+    # checks that did run): record it so the summary exits nonzero.
+    *) fail "$num" "unknown check '$num' (valid: 01-09, 10, 11)";;
   esac
 done
 

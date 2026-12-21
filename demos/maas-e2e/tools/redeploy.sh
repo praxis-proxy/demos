@@ -15,6 +15,9 @@
 #   APPLY_MANIFESTS=0|1|auto (default auto)    apply config/manifests/ first (files without a
 #                                               top-level `kind:` are skipped)
 #   MANIFESTS_DIR=<dir>                        another manifests directory
+#   SKIP_KEYCLOAK=1                            skip keycloak.yaml in the sweep (up.sh passes
+#                                               its own SKIP_KEYCLOAK through, so the sweep
+#                                               cannot re-apply what up.sh skipped)
 #
 # Wiring (what the deployed files must assume):
 #   host config  -> ConfigMap ppe/ppegw-host-config, mounted at /etc/praxis/config.yaml
@@ -46,6 +49,9 @@ TAG="$(cat "$BUILD/.last-tag-$IMAGE_NAME" 2>/dev/null)" || { echo "no built imag
 MDIR="${MANIFESTS_DIR:-$DEMO_DIR/config/manifests}"
 if [ "${APPLY_MANIFESTS:-auto}" != 0 ] && [ -d "$MDIR" ]; then
   while IFS= read -r f; do
+    # SKIP_KEYCLOAK (passed through from up.sh) must hold here too: the sweep
+    # must not re-apply the optional resources up.sh skipped.
+    if [ "$(basename "$f")" = keycloak.yaml ] && [ "${SKIP_KEYCLOAK:-0}" = 1 ]; then continue; fi
     if grep -q '^kind:' "$f"; then echo "[manifests] apply $f"; $K apply -f "$f" >/dev/null; fi
   done < <(find "$MDIR" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.json' \) | sort)
 fi
@@ -66,5 +72,12 @@ if ! $K -n ppe rollout status deploy/ppegw --timeout=180s; then
   $K -n ppe logs deploy/ppegw --tail=40 2>&1 >&2 || true
   exit 1
 fi
-for i in $(seq 1 30); do $K -n toolbox exec deploy/toolbox -- curl -s -o /dev/null -m 2 http://ppegw.ppe.svc.cluster.local:8080/ 2>/dev/null && break; sleep 1; done
+# A completed rollout does not prove the gateway answers; probe it and fail
+# when the retries exhaust (no request succeeded).
+GW_UP=0
+for i in $(seq 1 30); do
+  if $K -n toolbox exec deploy/toolbox -- curl -s -o /dev/null -m 2 http://ppegw.ppe.svc.cluster.local:8080/ 2>/dev/null; then GW_UP=1; break; fi
+  sleep 1
+done
+[ "$GW_UP" = 1 ] || { echo "gateway connectivity check failed: the toolbox pod could not reach ppegw:8080 in 30 tries" >&2; exit 1; }
 echo "gateway ready: localhost/$IMAGE_NAME:$TAG  policy=$POLICY  host=$HOST"
