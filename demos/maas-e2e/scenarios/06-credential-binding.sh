@@ -9,7 +9,9 @@
 # proxy in front of ollama-b genuinely enforces it (401 without it) and
 # fingerprints what arrived. The three-way contrast: bound (llama3.2),
 # stripped-empty (mockmodel), untouched (qwen2.5); the free tier is refused
-# on the credentialed route.
+# on the credentialed route. The TAGGED spellings (llama3.2:1b via the keyed
+# proxy, qwen2.5:0.5b via ollama-a) resolve to the same routes and the same
+# entitlement-selected keys — a :tag is spelling, not identity.
 set -uo pipefail
 source "$(dirname "$0")/_lib.sh"
 
@@ -49,6 +51,10 @@ auth2="$(jqr '.credential_headers.authorization.present // false' <<<"$last2")"
 _check "alice's llama3.2 chat -> 200" 200 "$acode"
 _check "her bind carries the llama_premium fingerprint (same route, same reference, different key)" "$fprem" "$fp2"
 _check "zero caller credentials again" false "$auth2"
+gtag="$(code gateway --gold --chat "llama3.2:1b" --max-tokens 16)"
+fpg="$(keyed_last | jqr '.credential_headers["x-api-key"].fingerprint // "ABSENT"')"
+_check "the TAGGED spelling llama3.2:1b -> 200 on the same credentialed route" 200 "$gtag"
+_check "its bind carries the same llama_premium key (the :tag is spelling, not identity)" "$fprem" "$fpg"
 
 step "The proxy genuinely enforces: a wrong key direct on the proxy -> 401"
 wcode="$(QUIET=1 "$DEMO_DIR/tools/call.sh" keyed-ollama --method POST --path /v1/chat/completions \
@@ -81,6 +87,8 @@ qcode="$(code gateway --eve --chat qwen2.5 --max-tokens 8)"
 whoami_auth="$(rawout gateway --eve | tail -n +2 | jqr '.headers["Authorization"] // "ABSENT"')"
 _check "eve's qwen2.5 chat -> 200" 200 "$qcode"
 _check "the whoami echo keeps the caller's Authorization (opt-in semantics)" "Bearer sk-oai-free-eve" "$whoami_auth"
+ctag="$(code gateway --carol --chat "qwen2.5:0.5b" --max-tokens 8)"
+_check "carol's TAGGED qwen2.5:0.5b -> 200 via the same untouched route" 200 "$ctag"
 
 step "The layering proof: a crafted X-Model on a stray path never reaches an inference upstream"
 kcount0="$(keyed_count)"
