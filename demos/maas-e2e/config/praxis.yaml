@@ -109,8 +109,10 @@ filter_chains:
       #        `NotRequired` contrast (/debug/last shows no credential
       #        headers).
       #    NO FALLBACK: there is deliberately no bare /v1/chat/completions
-      #    catch-all candidate, and an unlisted model denies earlier at the
-      #    policy's `require_route: true` (`403 llm.no_route`); unmatched
+      #    catch-all candidate, and an unlisted model gets no cluster — the
+      #    client sees the router's empty 404 (the policy's `403
+      #    llm.no_route` shows in the gateway log, not on the wire);
+      #    unmatched
       #    bodyless traffic gets no cluster at all (the 500 noted above) —
       #    never an inference upstream. `clusters:` is the authoritative
       #    allowlist checked against the load balancer below;

@@ -52,6 +52,12 @@ if [ "${APPLY_MANIFESTS:-auto}" != 0 ] && [ -d "$MDIR" ]; then
     # SKIP_KEYCLOAK (passed through from up.sh) must hold here too: the sweep
     # must not re-apply the optional resources up.sh skipped.
     if [ "$(basename "$f")" = keycloak.yaml ] && [ "${SKIP_KEYCLOAK:-0}" = 1 ]; then continue; fi
+    # Placeholder-bearing templates (CHECKSUM / IMAGE_NAME:TAG) are rendered
+    # and applied by their owning steps — up.sh for the mocks and keyed
+    # proxy, the deploy section below for the gateway. Applying the raw
+    # placeholders here would flip their pod-template checksums and trigger
+    # a wasteful extra rollout each.
+    if grep -q 'CHECKSUM\|IMAGE_NAME:TAG' "$f"; then continue; fi
     if grep -q '^kind:' "$f"; then echo "[manifests] apply $f"; $K apply -f "$f" >/dev/null; fi
   done < <(find "$MDIR" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.json' \) | sort)
 fi

@@ -314,9 +314,11 @@ its root cause:
 
 - **The Bearer-Keycloak composition row — the gap.** A Keycloak JWT sent the
   real-world way (`Authorization: Bearer eyJ…`, no custom header) on a route
-  that also accepts cluster tokens: **Kuadrant 200** (Authorino's
-  fall-through reaches `oidc-identities` after TokenReview fails the issuer
-  check) vs **PPE 401** `auth.token_unauthenticated` (the selected branch's
+  that also accepts cluster tokens: **Kuadrant 200** (Authorino tries
+  `oidc-identities` at priority 1 and the Keycloak token validates there —
+  the fall-through is the path cluster tokens take, failing the OIDC issuer
+  check and reaching `openshift-identities` at priority 2) vs **PPE 401**
+  `auth.token_unauthenticated` (the selected branch's
   verdict is final; no condition can split the same-shape `Bearer eyJ…`
   populations). This is the composition gap scenario 09 probes on the PPE
   side and the X-Oidc-Token convention works around; the recorded upstream
