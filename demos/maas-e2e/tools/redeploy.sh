@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# (Re)build the gateway image (optional) and (re)deploy the PPE policy
+# document + the praxis-ai host config. The one-command swap of the demo's
+# config pair.
+#
+#   tools/redeploy.sh                          build maas-e2e-gateway and deploy the
+#                                               maintained pair config/ppe.yaml + config/praxis.yaml
+#   SKIP_BUILD=1 tools/redeploy.sh             reuse the last built image
+#   POLICY_FILE=<file> HOST_CONFIG_FILE=<file> tools/redeploy.sh
+#   EXTRA_POLICY_FILES="a.yaml b.yaml" ...     also mount more policy documents (not loaded
+#                                               unless the host config's config_path names them)
+#   APPLY_MANIFESTS=0|1|auto (default auto)    apply config/manifests/ first (files without a
+#                                               top-level `kind:` are skipped)
+#   MANIFESTS_DIR=<dir>                        another manifests directory
+#
+# Wiring (what the deployed files must assume):
+#   host config  -> ConfigMap ppe/ppegw-host-config, mounted at /etc/praxis/config.yaml
+#   policy files -> ConfigMap ppe/ppegw-policy, mounted read-only at /etc/praxis/policy/: POLICY_FILE
+#                   appears BOTH as policy.yaml and under its own basename (so the host config's
+#                   config_path: /etc/praxis/policy/policy.yaml always works); EXTRA_POLICY_FILES
+#                   appear under their basenames only
+#   provider keys-> Secret ppe/provider-credentials, keys llama_default + llama_premium, staged
+#                   BEFORE every rollout (the policy engine resolves declared secrets at load, so
+#                   a missing key fails the load); see tools/rotate-secret.sh
+#   env          -> SSL_CERT_FILE = the cluster CA (TokenReview), RUST_LOG, SA ppe-reviewer
+#                   (system:auth-delegator)
+# The policy is read once at filter construction, so every config change rolls
+# the pod (image tag + config checksum live in the pod template: exactly one
+# rollout per change). A bad config fails the rollout; the log tail is printed.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/lib/env.sh"
+IMAGE_NAME="${IMAGE_NAME:-maas-e2e-gateway}"
+POLICY="${POLICY_FILE:-$DEMO_DIR/config/ppe.yaml}"
+HOST="${HOST_CONFIG_FILE:-$DEMO_DIR/config/praxis.yaml}"
+[ -f "$POLICY" ] && [ -f "$HOST" ] || { echo "missing policy ($POLICY) or host config ($HOST)" >&2; exit 2; }
+if [ "${SKIP_BUILD:-0}" != 1 ]; then
+  IMAGE_NAME="$IMAGE_NAME" "$HERE/build-gateway.sh"
+fi
+TAG="$(cat "$BUILD/.last-tag-$IMAGE_NAME" 2>/dev/null)" || { echo "no built image for $IMAGE_NAME; run without SKIP_BUILD" >&2; exit 2; }
+"$HERE/lib/preload-image.sh" "localhost/$IMAGE_NAME:$TAG"
+
+# cluster resources first (they may define namespaces, SAs, CRs, ...)
+MDIR="${MANIFESTS_DIR:-$DEMO_DIR/config/manifests}"
+if [ "${APPLY_MANIFESTS:-auto}" != 0 ] && [ -d "$MDIR" ]; then
+  while IFS= read -r f; do
+    if grep -q '^kind:' "$f"; then echo "[manifests] apply $f"; $K apply -f "$f" >/dev/null; fi
+  done < <(find "$MDIR" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.json' \) | sort)
+fi
+
+$K get ns ppe >/dev/null 2>&1 || $K create ns ppe >/dev/null
+# Provider Secret: both fake keys, NO trailing newline; created if absent, missing keys
+# staged on an older Secret, existing (e.g. rotated) values never touched.
+. "$HERE/lib/provider-secret.sh"; ensure_provider_secret
+ARGS=(--from-file="policy.yaml=$POLICY")
+[ "$(basename "$POLICY")" = policy.yaml ] || ARGS+=(--from-file="$(basename "$POLICY")=$POLICY")
+for f in ${EXTRA_POLICY_FILES:-}; do ARGS+=(--from-file="$(basename "$f")=$f"); done
+$K -n ppe create configmap ppegw-policy "${ARGS[@]}" --dry-run=client -o yaml | $K apply -f - >/dev/null
+$K -n ppe create configmap ppegw-host-config --from-file=config.yaml="$HOST" --dry-run=client -o yaml | $K apply -f - >/dev/null
+SUM="$(cat "$POLICY" "$HOST" ${EXTRA_POLICY_FILES:-} | shasum | cut -c1-16)"
+sed -e "s#localhost/IMAGE_NAME:TAG#localhost/$IMAGE_NAME:$TAG#" -e "s#CHECKSUM#$SUM#" "$DEMO_DIR/config/manifests/gateway.yaml" | $K apply -f - >/dev/null
+if ! $K -n ppe rollout status deploy/ppegw --timeout=180s; then
+  echo "--- rollout failed; gateway log tail ---" >&2
+  $K -n ppe logs deploy/ppegw --tail=40 2>&1 >&2 || true
+  exit 1
+fi
+for i in $(seq 1 30); do $K -n toolbox exec deploy/toolbox -- curl -s -o /dev/null -m 2 http://ppegw.ppe.svc.cluster.local:8080/ 2>/dev/null && break; sleep 1; done
+echo "gateway ready: localhost/$IMAGE_NAME:$TAG  policy=$POLICY  host=$HOST"

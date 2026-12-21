@@ -1,0 +1,4 @@
+# Build scratch, port-forward state and the try-policy work dirs
+work/
+__pycache__/
+*.pyc

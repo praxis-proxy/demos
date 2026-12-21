@@ -1,0 +1,946 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# PPE policy document — the RHOAI/MaaS target shape. Three slices in ONE
+# document, all live at once:
+#   1. Reference AuthPolicy equivalence: a `first_applicable:`
+#      credential-precedence group selects ONE of four identity methods per
+#      request — a bearer `sk-oai-` API key, an `x-api-key` header key, a
+#      Keycloak JWT (via the X-Oidc-Token convention below), or a Kubernetes
+#      TokenReview bearer — with a chosen-but-invalid credential denying
+#      WITHOUT fallback.
+#   2. Token rate limiting from MaaS Subscriptions: the in-process
+#      `ratelimit/limitador` plugin with `unit: tokens` — admission at
+#      `ratelimit.llm_input`, settlement at `ratelimit.llm_output`, compound
+#      `(subscription, user)` counter keys, the reference tier numbers in this
+#      document (gold 10k/min + 500k/day, silver 1k/min, free unmetered).
+#   3. Routed provider credentials: the praxis-ai publisher's routing
+#      decision names a credential reference, and this policy fetches the
+#      caller's subscription, narrows the allowed keys (`restrict:`), strips
+#      the caller's credentials, and binds the one entitlement-selected key
+#      after routing. Two mapping rows share ONE reference; gold and silver
+#      bind different keys on the same route.
+#
+# Runs on the praxis-ai gateway (gateway/REV pins the revision) with
+# config/praxis.yaml as the host config, chain
+# `model_to_header → intelligent_route → policy → path_rewrite →
+# load_balancer` — `intelligent_route` publishes the RouteDecision the
+# binder consumes.
+#
+# LOAD-TIME SECRETS RESOLUTION: the policy engine resolves every declared
+# `secrets.values` entry at load — a missing file FAILS the load ("secret
+# `<name>` via provider `files`: `<ref>` resolved to nothing"), so both keys
+# must exist in Secret `ppe/provider-credentials` (and in the staged dir a
+# `tools/try-policy.sh` run builds) BEFORE any rollout.
+# tools/redeploy.sh stages them; the contract is
+# config/manifests/provider-secret.md.
+#
+# THE X-OIDC-TOKEN CONVENTION (the external-OIDC composition). The target use
+# case requires Keycloak-issued tokens and cluster tokens to be accepted at
+# the SAME routes. The real-world spelling — a Keycloak JWT as
+# `Authorization: Bearer eyJ…` beside cluster tokens — is INEXPRESSIBLE here:
+# conditions cannot distinguish the same-shape `Bearer eyJ…` populations
+# (starts_with only, no regex, no claim reads), `first_applicable` is
+# deliberately no-fallback, and `identity/jwt` DENIES where the lookup-based
+# resolvers DECLINE (a foreign `iss` peek → `auth.untrusted_issuer`), so even
+# a plain-list fall-through fails. The reference MaaS AuthPolicy composes the
+# same three methods through Authorino's fall-through and warns about exactly
+# this ordering itself. The demo therefore uses a credential-LOCATION
+# convention: the caller sends the BARE Keycloak JWT in the synthetic header
+# `X-Oidc-Token` (no scheme, no Authorization header), the `oidc-jwt`
+# resolver reads `credential: { kind: header, name: x-oidc-token }`, and the
+# global group's `oidc` branch is selected by the header's PRESENCE. Parity
+# grounding: the reference AuthPolicy itself reads credentials from arbitrary
+# locations (`plain.selector` can name any header), so a MaaS deployment
+# could adopt the same convention. The recorded upstream fix is an
+# issuer-aware decline in `identity/jwt`; its concrete form is
+# praxis-proxy/policy#484 ("feat(identity): route authentication by claimed
+# JWT issuer", OPEN at the time of writing, referenced NOT used):
+# `http.authorization.unverified_jwt_issuer` as a condition attribute would
+# let this group branch on the token's CLAIMED issuer over the standard
+# Authorization header. If it merges, the convention dissolves and the
+# `oidc` branch moves onto the Authorization header.
+#
+# Key sources for every block below (PPE 0.9.0 docs and code):
+#   - configuration.md accept-set tables (every key below is in a table)
+#   - identity-delegation.md Recipes 7 (api-key HTTP directory) and 12
+#     (TokenReview), "Choosing a method per request" (the conditional group)
+#     and the JWT resolver's own sections (claim_map/claims, trusted issuers,
+#     the keycloak preset)
+#   - builtins/src/plugins/identity_jwt/{config,resolver}.rs (the iss peek,
+#     the per-role slot mapping, the oidc_discovery decoding key)
+#   - http-routing.md (selectors, precedence, catch-all, "Header conditions")
+#   - rate-limiting.md (request mode; "Token-denominated rate limiting" —
+#     the settlement lifecycle table, missing_usage_charge, the best-effort
+#     note)
+#   - provider-credentials.md + assertions.md ("Routed provider credentials")
+
+engine_settings:
+  # APL drives dispatch: every plugin is reached from a step that names it,
+  # and an unreached plugin fails the load. Both limiters below are reached
+  # from the `rate_limits:` lists on the llm: routes (a listed plugin is a
+  # reached plugin), so no APL step names them; the identity/metadata plugins
+  # are named by the group and the fetch(subscription) step.
+  dispatch: policy
+
+secrets:
+  providers:
+    # Secret ppe/provider-credentials is mounted read-only at /run/secrets/ppe;
+    # the `file` provider covers Kubernetes Secret volumes.
+    files:
+      kind: file
+      base_dir: /run/secrets/ppe
+  values:
+    # Single-segment refs: the files /run/secrets/ppe/llama_default and
+    # /run/secrets/ppe/llama_premium. The values have NO trailing newline
+    # (the `file` provider strips exactly one; a file ending in two refuses
+    # every use with `credential.secret_unavailable`). Because the mounted
+    # file names are not `<secret-name>/<key>` of the k8s Secret, the load
+    # emits an informational `credential_reference_unpaired` warning per
+    # mapping row — known and expected for this mount shape (the known limit
+    # of the routed-credential design; the pairing is auditable by
+    # convention here). Rotations keep working: the file provider re-reads
+    # the values, and the next bind carries the new one (no restart).
+    llama_default:
+      provider: files
+      ref: llama_default
+    llama_premium:
+      provider: files
+      ref: llama_premium
+
+plugins:
+  # --- Slice 1: inbound identity -------------------------------------------
+  # Recipe 7, HTTP directory, written against the mock MaaS API's validate
+  # contract. In `prefix: "Bearer sk-oai-"` the Bearer scheme is matched
+  # case-insensitively and removed; the `sk-oai-` part stays in the key sent
+  # to the directory.
+  - name: maas-key-bearer
+    kind: identity/api-key
+    hooks: [identity.resolve]
+    capabilities: [perform_http]
+    config:
+      credential:
+        kind: header
+        name: Authorization
+      prefix: "Bearer sk-oai-"
+      provider:
+        kind: http
+        url: http://mock-maas.maas.svc.cluster.local:8080/internal/v1/api-keys/validate
+        timeout_secs: 5
+      record_map:
+        subject:
+          id: username
+          roles: groups
+      # No `claims:` block on purpose: the default keeps ALL record fields,
+      # so `claim.keyId` / `claim.userId` / `claim.keyName` stay in the bag
+      # (Recipe 7 excludes them). The management-path deny needs
+      # `claim.keyId` as its API-key-identity marker.
+      cache:
+        ttl_secs: 60
+        negative_ttl_secs: 10
+
+  # The x-api-key variant of the same directory. ONLY reachable through the
+  # group below: listed in a plain `authentication:` chain it denies
+  # `auth.missing_credential` when the header is absent and halts the chain,
+  # so TokenReview would never run.
+  - name: maas-key-header
+    kind: identity/api-key
+    hooks: [identity.resolve]
+    capabilities: [perform_http]
+    config:
+      credential:
+        kind: header
+        name: x-api-key
+      # No prefix: the whole header value is the key.
+      provider:
+        kind: http
+        url: http://mock-maas.maas.svc.cluster.local:8080/internal/v1/api-keys/validate
+        timeout_secs: 5
+      record_map:
+        subject:
+          id: username
+          roles: groups
+      cache:
+        ttl_secs: 60
+        negative_ttl_secs: 10
+
+  # Recipe 12: TokenReview against the kind API server. The reviewer token is
+  # the gateway pod's own projected SA token (`ppe-reviewer`, bound to
+  # system:auth-delegator — config/manifests/serviceaccounts-rbac.yaml);
+  # `refresh_secs: 60` picks up projected-token rotation without a restart.
+  # TLS trust comes from the deployment's SSL_CERT_FILE (the kind CA).
+  - name: cluster-token
+    kind: identity/kubernetes-token-review
+    hooks: [identity.resolve]
+    capabilities: [perform_http]
+    config:
+      credential:
+        kind: header
+        name: Authorization
+      prefix: "Bearer "
+      api_server:
+        url: https://kubernetes.default.svc
+        reviewer_token:
+          kind: file
+          path: /var/run/secrets/kubernetes.io/serviceaccount/token
+          refresh_secs: 60
+        timeout_secs: 5
+      # The reference's audiences, kept verbatim so a Kuadrant comparison
+      # runs the same check (see docs/kuadrant.md). tools/token.sh mints
+      # caller tokens for exactly these. Production note: on the reference's
+      # OpenShift platform `https://kubernetes.default.svc` is the API
+      # server's own default audience, so every pod's automounted SA token
+      # would be accepted — a production deployment should drop it and keep
+      # only the gateway audience. Routes this resolver serves also forward
+      # the caller's bearer upstream unstripped (Authorino parity, recorded):
+      # the load emits an operator-visible warning for exactly that
+      # ("an authentication resolver reads a credential that may be forwarded
+      # upstream unstripped") — expected, documented, not stripped here.
+      audiences:
+        - https://kubernetes.default.svc
+        - maas-default-gateway-sa
+      record_map:
+        subject:
+          id: username
+          roles: groups
+      cache:
+        ttl_secs: 30
+        negative_ttl_secs: 5
+
+  # --- Slice 1: the external-OIDC leg — the header convention ---------------
+  # identity/jwt against the in-cluster Keycloak realm (the reference's
+  # `oidc-identities` block translated), composed on EVERY route by the
+  # global group's `oidc` branch. The credential-LOCATION convention is
+  # documented in the file header; the resolver-level facts it rests on:
+  # a different Authorization scheme prefix is dead — `split_auth_scheme`
+  # splits only Bearer/DPoP case-insensitively and returns everything else
+  # unchanged, so `Authorization: OIDC eyJ…` reaches the issuer peek as
+  # `"OIDC eyJ…"` → `auth.malformed_credential`; a BARE value in a custom
+  # header passes through unchanged and validates (the resolver also
+  # tolerates a scheme prefix in the header, but the convention is the bare
+  # spelling).
+  # TWO DOCUMENTED EDGES of the convention:
+  #   (i) presenting the header OPTS INTO the JWT method — the branch is
+  #   selected by presence, so `X-Oidc-Token: garbage` denies 401 FINAL even
+  #   beside a valid SA bearer token (no fallback to the kube branch;
+  #   single-method callers are the contract);
+  #   (ii) the caller's `x-oidc-token` header is NOT stripped on the echo
+  #   routes (the same forwarded-credential class as the TokenReview leg's
+  #   unstripped bearer — Authorino parity), and the load warns for it; a
+  #   deployment that must not leak it upstream adds `x-oidc-token` to
+  #   `assertions.request.strip` — this demo does not.
+  # decoding_key: oidc_discovery against the PINNED issuer (KC_HOSTNAME is
+  # pinned in config/manifests/keycloak.yaml, so `iss`, the discovery
+  # document and the JWKS URL are identical however Keycloak is reached).
+  # `insecure_http: true` because the issuer is `http://` — the recorded
+  # deviation for the in-cluster dev realm; a production deployment uses an
+  # HTTPS issuer and drops the flag (with a plain-HTTP issuer, the in-cluster
+  # network is part of the JWT trust root). `algorithms: [RS256]` narrows the
+  # discovery's advertised set to what the realm actually signs with. Keys
+  # rotate on Keycloak restart (dev mode, in-memory) and the resolver
+  # refreshes on an unknown `kid`. The issuer fetch is a policy callout to a
+  # private in-cluster address: the host config lists keycloak in
+  # `trusted_private_endpoints` (config/praxis.yaml).
+  # claim_map — the KEYCLOCK PRESET's shape with the ruled overrides, as a
+  # hand map (claim_mapper and claim_map are mutually exclusive; the preset
+  # cannot be "partially overridden"):
+  #   * subject.id ← preferred_username (the reference's display preference;
+  #     `sub` stays in the claims bag).
+  #   * subject.roles ← the realm's `groups` claim (array_only) instead of
+  #     the preset's realm_access.roles — the realm carries groups via a
+  #     Group Membership mapper. The X-MaaS-Group assertion therefore works
+  #     unchanged for JWT callers. Recorded difference: the reference
+  #     PREPENDS `system:authenticated` to JWT groups; this map does not.
+  #   * client.client_id ← the preset's anchor chain is KEPT for fidelity,
+  #     but is inert under a `role: user` resolver (it maps only the subject
+  #     section; `client.*` is never populated). The azp-bound rule therefore
+  #     reads `claim.azp` (the claims bag), not `client.client_id` — see the
+  #     rule in the maas-authed-echo group.
+  # claims: validated CUSTOM claims (azp, groups, preferred_username, …)
+  # land in the claims bag for rules; the REGISTERED ones (sub, aud, iss,
+  # exp, …) are dropped by default. The exclusion below is load-bearing:
+  # `claim.*` is shared across identity sources with no source marker, so a
+  # realm-side mapper adding `subscription` to a token must not forge the
+  # rate limiters' binding, the subscription fetch/restrict narrowing, or
+  # the X-MaaS-Subscription projection — without the exclusion a JWT
+  # carrying `subscription` would pass the limiters, the fetch and the
+  # restrict, and be bound a provider key on the llm: routes. (A realm-side
+  # `keyId` would instead FAIL CLOSED — it would trigger the management
+  # deny's marker; still excluded, for hygiene.) `azp` itself is
+  # deliberately NOT excluded — it is the azp rule's operand.
+  - name: oidc-jwt
+    kind: identity/jwt
+    hooks: [identity.resolve]
+    capabilities: [read_headers, perform_http]
+    config:
+      # The credential LOCATION is the synthetic header (the convention).
+      credential:
+        kind: header
+        name: x-oidc-token
+      trusted_issuers:
+        - issuer: http://keycloak.keycloak.svc.cluster.local:8080/realms/maas
+          audiences: ["maas-api"]
+          algorithms: [RS256]
+          decoding_key:
+            kind: oidc_discovery
+            insecure_http: true
+          # The resolver default (60 s) made explicit;
+          # tools/token.sh's `expired` fixture waits 70 s against exactly it.
+          leeway_seconds: 60
+      claims:
+        exclude: [keyId, keyName, userId, subscription]
+      claim_map:
+        subject:
+          id: preferred_username
+          roles:
+            paths:
+              - { path: groups, array_only: true }
+        client:
+          client_id:
+            - { path: client_id, stop_if_present: true }
+            - azp
+            - clientId
+
+  # --- Slice 3 input: the subscription callout --------------------------------
+  # POSTs the caller's identity and the requested model to the mock's select
+  # endpoint (the mock reads the Subscription CRs live); the record
+  # (name/phase/accessAllowed/credentials/...) feeds the caller narrowing
+  # (`restrict: { allow_credentials: metadata.subscription.credentials }`).
+  # The record's `credentials` field is PER-TIER — gold `[llama_premium]`,
+  # silver `[llama_default]`, free `[]` — so the same fetch that gates access
+  # also selects WHICH declared key the caller may bind on the credentialed
+  # route, and the free tier's empty list narrows the reference to nothing
+  # (the 403 `credential.reference_not_allowed` refusal, beside her
+  # still-working keyless path).
+  # Known redundancy, recorded: the validate record already carries
+  # `subscription` (kept in claims), so this callout re-fetches the id. It
+  # cannot be dropped: the validate record has no
+  # `credentials`/`phase`/`accessAllowed`, and the `restrict:` needs
+  # `metadata.subscription.credentials` — a production maas-api should enrich
+  # validate so the select can disappear.
+  # capabilities: `read_roles`/`read_claims` are REQUIRED, not optional —
+  # every template reference needs its matching capability:
+  #   {subject.id} -> read_subject, {subject.roles} -> read_roles,
+  #   {claim.subscription} -> read_claims, {meta.entity_name} -> unrestricted.
+  - name: subscription
+    kind: metadata/http
+    hooks: [metadata.fetch]
+    mode: sequential
+    on_error: fail
+    capabilities: [perform_http, read_subject, read_roles, read_claims]
+    config:
+      request:
+        method: POST
+        url: http://mock-maas.maas.svc.cluster.local:8080/internal/v1/subscriptions/select
+        # Plain HTTP is deliberate for the in-cluster mock (TLS to a mock
+        # tests nothing).
+        insecure_http: true
+        # Whole-field templates keep the JSON type: {subject.roles} renders as
+        # a sorted JSON array, matching the reference body shape. The mock's
+        # select takes exactly {groups, username, requestedSubscription,
+        # requestedModel}.
+        json:
+          username: "{subject.id}"
+          groups: "{subject.roles}"
+          requestedSubscription: "{claim.subscription}"
+          requestedModel: "{meta.entity_name}"
+      response:
+        type: json
+      # 60 s response cache, matching the api-key validate's TTL story —
+      # without it every LLM request pays a second blocking RTT to the mock
+      # (sequential + on_error: fail). A 401/403 from the source drops what
+      # it fetched, so a withdrawn subscription does not ride a stale entry
+      # past its window.
+      cache:
+        key: [subject.id, subject.roles, claim.subscription, meta.entity_name]
+        scope:
+          principal: subject.id
+          tenant: claim.subscription
+          credential:
+            invariant: true
+            reason: no auth secret on this source; the shared plain-HTTP mock cannot vary by credential
+        ttl_seconds: 60
+        respect_cache_control: true
+
+  # --- Slice 2: request-count limits ------------------------------------------
+  # ratelimit/limitador at ratelimit.post_identity. Model scope comes from
+  # route placement: each llm: route lists this plugin with a `config:`
+  # override changing only `namespace`, so each model route gets its own
+  # counter set. The demo numbers (10/3 per minute) are demo-speed values,
+  # not MaaS's; the reference token budgets are the `maas-token-rl` limit
+  # rows below. `ratelimit.post_identity` runs BEFORE the llm: policy steps,
+  # so a request a later step denies still burns a counter tick — documented
+  # load-bearing semantics. Production note: `counter_capacity` defaults to
+  # 10,000 and Limitador evicts least-recently-used counters SILENTLY (the
+  # affected counter restarts at zero, which reads like a quota bypass); a
+  # production deployment must size the knob to its distinct-key
+  # cardinality, which the per-route `namespace:` overrides multiply.
+  - name: maas-rl
+    kind: ratelimit/limitador
+    hooks: [ratelimit.post_identity]
+    capabilities: [read_subject, read_claims]
+    config:
+      namespace: maas-requests
+      bindings:
+        subscription: claim.subscription
+        subject_id: subject.id
+      limits:
+        - { max: 10, seconds: 60, conditions: ["subscription == 'SUBID1'"], variables: [subscription, subject_id] }
+        - { max: 3,  seconds: 60, conditions: ["subscription == 'SUBID2'"], variables: [subscription, subject_id] }
+        # SUBID3 (free) has no rule: requests matching no condition pass
+        # without consuming a counter (mirrors the reference TRLP's unlimited
+        # tier). Documented-as-intended for the demo: unlimited-by-omission
+        # is the reference's own shape (its `when` predicates name the tiers;
+        # nothing catches an unknown id). A production deployment should add
+        # explicit free + catch-all rows and treat the manual
+        # CR→document materialization as a reviewed step.
+
+  # --- Slice 2: token budgets (unit: tokens) -----------------------------------
+  # ratelimit/limitador with hooks ratelimit.llm_input (admission) +
+  # ratelimit.llm_output (settlement), unit: tokens. ADMISSION is a delta-1
+  # probe against already-committed tokens (best-effort — concurrent requests
+  # are all admitted before any settles, so a burst can overshoot by
+  # (in-flight) × (cap + prompt), bounded by the request limiter; the guide's
+  # worked example: 99,999 committed, +8,000 → 107,999). SETTLEMENT charges
+  # `total_tokens` (input+output) from the buffered 2xx non-stream response.
+  # `missing_usage_charge` is REQUIRED with unit: tokens and charges when
+  # usage is absent or invalid — sized at/above the max_tokens cap (4096)
+  # plus a prompt allowance (8192). THE COMPOUND KEY: `variables:
+  # [subscription, user]` gives every (subscription, user) pair its own
+  # counter per window — the reference TRLP's `counters:
+  # [selected_subscription_id, userid]` maps VERBATIM (docs/kuadrant.md is
+  # the side-by-side). The reference tier numbers live HERE: both gold
+  # windows enforce together (exhausting either denies), silver one window,
+  # free none. DENIALS: 429 `ratelimit.exceeded` + `Retry-After` + the
+  # X-RateLimit-* trio. SSE: the settle NEVER RUNS for event streams —
+  # passed through uncharged (an upstream-worthy gap; streams are bounded in
+  # practice by the request-count limiter and the enforced max_tokens cap).
+  # #1893 does NOT reject streams for this plugin: its SSE rejection covers
+  # `cmf.llm_output` content hooks only, and this hook is report-only ("a
+  # timeout, error or denial is logged and never changes the response"). A
+  # second llm_output for the same request finds no context and charges
+  # nothing; a response-policy denial after generation still settles;
+  # upstream failure before generation does not.
+  # HOST REQUIREMENTS (config/praxis.yaml): `body_access: read_write` — the
+  # settle reads `usage` from the buffered response and the filter REFUSES
+  # to load a token limiter under read_only; response filters listed after
+  # `policy` run first on the response — one that removes `usage` or
+  # replaces the response skews or skips the report.
+  # PERSISTENCE: in-process — counters RESET on restart/reload (the honest
+  # semantics). The Redis-backed shared counters (`storage: redis` + the
+  # `experimental-ratelimit-redis` feature; token and request counters stay
+  # apart even in one namespace) are the adopter path for cross-replica
+  # persistence — out of this demo's scope.
+  # PLACEMENT: per-route `config:` namespace overrides (model scope),
+  # consistent with maas-rl. The /v1/models exclusion is automatic (limiters
+  # are never listed on http: routes).
+  - name: maas-token-rl
+    kind: ratelimit/limitador
+    hooks: [ratelimit.llm_input, ratelimit.llm_output]
+    capabilities: [read_subject, read_claims]
+    config:
+      namespace: maas-tokens
+      unit: tokens
+      missing_usage_charge: 8192
+      bindings:
+        subscription: claim.subscription
+        user: subject.id
+      limits:
+        - { max: 10000,  seconds: 60,    conditions: ["subscription == 'SUBID1'"], variables: [subscription, user] }
+        - { max: 500000, seconds: 86400, conditions: ["subscription == 'SUBID1'"], variables: [subscription, user] }
+        - { max: 1000,   seconds: 60,    conditions: ["subscription == 'SUBID2'"], variables: [subscription, user] }
+        # SUBID3 (free): no row — unmetered, the reference's unlimited tier.
+
+global:
+  # CEL PDP for the deny steps. APL cannot read hyphenated headers
+  # (`http.request_headers['x-maas-username']` quoted subscripts are not in
+  # the condition grammar), but the CEL PDP can: it receives request headers
+  # as a map.
+  pdp:
+    - kind: cel
+
+  # --- Slice 1: credential precedence ----------------------------------------
+  # The `first_applicable:` group (the conditional-authentication surface):
+  # each branch's `when:` selects it, the FIRST selected branch resolves and
+  # its verdict is FINAL — a chosen-but-invalid credential denies with NO
+  # fallback (including a prefix decline). No branch holding → 401
+  # auth.unrecognized_credential naming the fills: slot, and the deny fires
+  # even beside unconditional entries — a group is optional only if it ENDS
+  # with an unconditional branch, which this one deliberately does not
+  # (Basic and no-header requests never authenticate; only the health bypass
+  # skips auth). Conditions evaluate strictly (any operand error denies
+  # auth.condition_error before any resolver runs) and read only the
+  # allow-listed request keys (http.request_headers.* with lowercase quoted
+  # subscripts, http.authorization.*, http.path, http.method, http.host);
+  # the parsed Authorization comes from the same split_auth_scheme the
+  # resolver prefix gate uses, so a condition and a resolver cannot disagree
+  # about "bearer   sk-oai-…". The branch id: labels name the chosen branch
+  # in the decision log (authentication.branch_selected). STEP ORDER IS THE
+  # PRECEDENCE: bearer key → x-api-key → oidc (the X-Oidc-Token header's
+  # presence) → kube. A request carrying both the header and a Bearer SA
+  # token resolves as the JWT caller; single-method callers are the contract.
+  # THE GAP (see the file header): the real-world Bearer-JWT spelling still
+  # selects `kube` and TokenReview's rejection is FINAL (401
+  # auth.token_unauthenticated) — the recorded upstream fix and the
+  # praxis-proxy/policy#484 reference live in the header comment.
+  # `exclusive: true` is available surface, NOT applied here — a documented
+  # contrast only (the reference MaaS policy is order-based, so the demo
+  # does not diverge without cause): under it every branch's condition is
+  # evaluated and two holding deny auth.ambiguous_credential before any
+  # resolver runs; it covers the case of an API key in x-api-key beside a
+  # JWT credential (in x-oidc-token under this convention), which the plain
+  # group resolves silently by order.
+  authentication:
+    - first_applicable:
+        fills: subject
+        steps:
+          - id: bearer
+            when: "http.authorization.scheme == 'bearer' & http.authorization.credentials starts_with 'sk-oai-'"
+            do: [maas-key-bearer]
+          - id: header
+            when: "exists(http.request_headers['x-api-key'])"
+            do: [maas-key-header]
+          # The Keycloak JWT via the synthetic header (the convention
+          # documented in the file header and at the oidc-jwt plugin).
+          # BEFORE `kube`: a header-carrying request resolves here even
+          # beside a Bearer SA token.
+          - id: oidc
+            when: "exists(http.request_headers['x-oidc-token'])"
+            do: [oidc-jwt]
+          - id: kube
+            when: "http.authorization.scheme == 'bearer'"
+            do: [cluster-token]
+
+  defaults:
+    llm:
+      # Stacks onto EVERY llm: route (only one llm: route runs per request
+      # and `*` loses to any name, so defaults are the only layer that
+      # reaches every model route).
+      authorization:
+        pre_invocation:
+          - "require(authenticated)"
+          # Bound the response the caller may draw. A STREAM never settles
+          # (the llm_output report skips event streams — uncharged), and the
+          # token limiter cannot deny a stream mid-flight either
+          # (report-only), so this cap is a stream's ONLY bound. Deny a
+          # request that carries no top-level max_tokens, and one over 4096;
+          # the token limiter's missing_usage_charge (8192) is sized
+          # at/above this cap. Residual: the budget is a soft cap — the
+          # admission check probes delta 1 and the settle lands after the
+          # response, so concurrent bursts overshoot by (in-flight) ×
+          # (cap + prompt), bounded by the request limiter.
+          - "!exists(llm.input.max_tokens): deny"
+          - "llm.input.max_tokens > 4096: deny"
+          # The cap above is the NORMALIZED value — three spellings slip
+          # past it, so deny them fail-closed:
+          # (a) max_tokens < 1 — 0 passes the > 4096 comparison while
+          #     ollama reads 0 as "uncapped" (absent already denies above);
+          # (b) candidate_count (the `n` multiplier) > 1 — vLLM-class
+          #     backends draw max_tokens × n for one debit (a comparison on
+          #     an absent attribute is false);
+          # (c) max_completion_tokens — the normalizer lets it WIN over
+          #     max_tokens, but ollama ignores it entirely: deny it when it
+          #     appears alone or disagrees with max_tokens. The CEL step
+          #     reads llm.request (the raw body document), always attached
+          #     on the inference dispatch; an evaluation error denies (the
+          #     CEL PDP fails closed).
+          - "llm.input.max_tokens < 1: deny"
+          - "llm.input.candidate_count > 1: deny"
+          - cel:
+              expr: "!has(llm.request.max_completion_tokens) || (has(llm.request.max_tokens) && llm.request.max_completion_tokens == llm.request.max_tokens)"
+          # Spoofed identity headers: parity with the reference's
+          # deny-client-identity-headers. The CEL step allows only when
+          # NEITHER x-maas-* header is present.
+          - cel:
+              expr: "!('x-maas-username' in http.request_headers) && !('x-maas-group' in http.request_headers)"
+          # Layer 2 of the two-layer management-path rule. Praxis's LLM
+          # classification is PATH-BLIND: with llm: routes declared, any
+          # POST whose body parses with a usable top-level `model` dispatches
+          # to that model's llm: route, never reaching the http: route's
+          # deny — so a model-carrying POST on /maas-api/v1/api-keys would
+          # bypass the management deny. Deny it here, fail-closed. The guard
+          # is UNCONDITIONAL by design — a model-carrying management POST is
+          # never a legitimate inference call, whatever the identity.
+          # Documented alongside: a model-less POST is preempted by
+          # `403 llm.model_missing` at classification, before any route
+          # policy — fail-closed, upstream-worthy Praxis behaviour; and a
+          # model-carrying POST from a TokenReview or JWT caller is denied
+          # even earlier, by the metered path's own binding
+          # (`400 ratelimit.missing_attribute` — those identities carry no
+          # subscription claim; fail-closed, expected).
+          - cel:
+              expr: "!http.path.startsWith('/maas-api/v1/api-keys')"
+          # The same non-canonical spellings that miss exact/prefix http:
+          # route matching (%61pi-keys, %2F, //, /./, a trailing /.,
+          # ;params — the raw path is never canonicalized before policy)
+          # bypass BOTH layers, so the canonical-path guard runs here too,
+          # not only in the maas-authed-echo group. Upstream-worthy: the
+          # host should canonicalize the path before policy.
+          - cel:
+              expr: "!http.path.contains('%') && !http.path.contains('//') && !http.path.contains('/./') && !http.path.endsWith('/.') && !http.path.contains(';')"
+          - "fetch(subscription)"
+          # The subscription-valid check, one CEL rule over the fetched
+          # record (the reference's rego also checks error/deletionTimestamp;
+          # the record keeps those fields, this rule covers the load-bearing
+          # accessAllowed + phase pair).
+          - cel:
+              expr: "metadata.subscription.accessAllowed == true && (metadata.subscription.phase == 'Active' || metadata.subscription.phase == 'Degraded')"
+          # Slice 3 caller narrowing ("Narrow by caller"): bound which routed
+          # provider credentials this caller may bind. Narrowing refuses, it
+          # does not steer. The mock's select returns the Subscription CR's
+          # per-tier `spec.credentials` — gold `[llama_premium]`, silver
+          # `[llama_default]`, free `[]` — so this is what makes the
+          # entitlement SELECT THE KEY on the credentialed route and what
+          # REFUSES the free tier there (403
+          # credential.reference_not_allowed, no provider called). A caller
+          # holding BOTH keys would hit the engine's
+          # `credential.reference_ambiguous` refusal — no demo caller does
+          # (the CRs are per-tier).
+          - restrict:
+              allow_credentials: metadata.subscription.credentials
+        # post_invocation is EMPTY on purpose: the token limiter settles at
+        # ratelimit.llm_output via its own rate_limits placement, not via an
+        # APL step.
+
+  # Identity projection toward the backend — the reference's
+  # response.success.headers. Levels accumulate; entries remove the client's
+  # value of the target header before injecting, so a spoofed value cannot
+  # survive even on the health route where nothing is injected — **for ASCII
+  # header values** (known host gap, upstream-worthy: the header snapshot
+  # skips values that are not ASCII text, so obs-text bytes are invisible to
+  # the CEL spoof deny and survive removal wherever nothing renders; where
+  # all three headers render — every API-key route — the `set` overwrites
+  # the client value regardless). X-MaaS-Group renders as a SORTED JSON
+  # array; the reference preserves directory order — recorded difference.
+  # httpbin carries ONLY this projection (plus the management/models echo
+  # paths) — NO credential leg reaches it; the credential story lives
+  # entirely on the inference routes.
+  assertions:
+    request:
+      headers:
+        - name: X-MaaS-Username
+          from: subject.id
+        - name: X-MaaS-Group
+          from: subject.roles
+          encode: json
+        - name: X-MaaS-Subscription
+          from: claim.subscription
+          on_missing: omit
+      # --- Slice 3: the routed provider credential table -----------------------
+      # TWO ROWS SHARE ONE REFERENCE: the publisher's `llama3.2` candidate
+      # declares ONE reference — k8s Secret ppe/provider-credentials, key
+      # `llama_default` — and BOTH rows pair that same reference with a
+      # different declared secret (`llama_default` vs `llama_premium`, the
+      # two Secret keys). The decision matches both rows; the caller's
+      # entitlement (restrict: above, fed by the per-tier CR credentials)
+      # leaves exactly one allowed per caller, and the binder sets THAT one:
+      # gold binds `llama_premium`, silver binds `llama_default`, free is
+      # refused (`credential.reference_not_allowed`, 403). The keyed proxy
+      # (keyed-ollama, in front of ollama-b) validates the bound `x-api-key`
+      # against BOTH Secret values (401 on wrong/missing) and fingerprints
+      # what arrived at its /debug/last — real inference still runs.
+      # The ref↔secret pairing is BY CONVENTION — the engine cannot audit it
+      # (the load's `credential_reference_unpaired` warning fires once per
+      # row and is EXPECTED). A production deployment should mount the
+      # Secret at `<secret>/<key>` paths so the warning can discriminate;
+      # here the flat mount makes it informational. `clusters:` bounds the
+      # damage: a decision for a cluster outside the row refuses
+      # `credential.destination_not_allowed`. `present: { api_key:
+      # x-api-key }` matches the candidate's `strategy: apikey` (a strategy
+      # mismatch refuses `credential.strategy_mismatch`) and the proxy's
+      # accepted spelling (it takes x-api-key or Bearer; the demo picks
+      # x-api-key).
+      credential:
+        mapping:
+          - ref:
+              kubernetes_secret: { name: provider-credentials, namespace: ppe, key: llama_default }
+            secret: llama_default
+            clusters: [keyed-ollama]
+            present: { api_key: x-api-key }
+          - ref:
+              kubernetes_secret: { name: provider-credentials, namespace: ppe, key: llama_default }
+            secret: llama_premium
+            clusters: [keyed-ollama]
+            present: { api_key: x-api-key }
+
+# Reusable bundle for the authenticated echo paths. Model routes carry the
+# spoofing step inline under global.defaults.llm above (with the two
+# llm:-layer path guards). These are also the routes where the caller's
+# x-oidc-token header travels FORWARD UNSTRIPPED (the forwarded-credential
+# class, Authorino parity; documented, not stripped — see the oidc-jwt
+# plugin).
+groups:
+  maas-authed-echo:
+    authorization:
+      pre_invocation:
+        - "require(authenticated)"
+        # Layer 1 of the canonical-path guard: the raw path is matched as-is
+        # (never canonicalized before policy), so /maas-api/v1/%61pi-keys,
+        # //v1/api-keys, /v1/./api-keys, a trailing /., or ;params all MISS
+        # the exact/prefix management routes and would fall through to these
+        # echo routes allowed. Deny every non-canonical spelling
+        # fail-closed instead. If http.path is ever absent from the CEL
+        # activation the step errors, which denies — visible at once.
+        - cel:
+            expr: "!http.path.contains('%') && !http.path.contains('//') && !http.path.contains('/./') && !http.path.endsWith('/.') && !http.path.contains(';')"
+        - cel:
+            expr: "!('x-maas-username' in http.request_headers) && !('x-maas-group' in http.request_headers)"
+        # The azp-bound rule (the reference's `oidc-client-bound`,
+        # `auth.identity.azp == maas-client`, with its `when` guard
+        # translated into a conditional effect). WRITTEN AS THE DENY-DUAL of
+        # `require(claim.azp == 'maas-client')`: the conditional-effect
+        # shorthand accepts only deny/allow actions (`require(...)` is the
+        # unconditional rule form), and `require(X)` desugars to "deny when
+        # IsFalse(X)" — this line denies exactly when the azp is present and
+        # not maas-client. Truth table (verified against the evaluator: a
+        # comparison on an ABSENT attribute is false for `==` and TRUE for
+        # `!=`): azp ABSENT -> `exists(claim.azp)` false -> rule skipped
+        # (the structural exemption — the api-key directory record never
+        # emits `azp` and TokenReview's status.user never carries it, so
+        # API-key and SA callers skip the rule by construction); azp ==
+        # maas-client -> `!=` false -> skipped (the valid JWT passes); azp
+        # != maas-client -> deny 403 (the reference's oidc-client-bound
+        # denial; not mintable in this realm — the wrong-audience fixture
+        # dies at authentication first). The first conjunct keys on the
+        # convention header's presence and the `!exists(claim.keyId)` arm
+        # exempts API-key identities even when the header is present (a
+        # multi-credential caller) — deliberately stricter than the
+        # reference's own azp-absent skip: a header-present, non-API-key
+        # caller MUST carry azp == maas-client. PLACEMENT: last in the group,
+        # mirroring the reference's own ordering; it stacks with (does not
+        # replace) the route-level rules on the management paths.
+        # METERED-ROUTES NOTE: this group never runs on the llm: routes —
+        # `ratelimit.post_identity` runs after identity but BEFORE any
+        # authorization, and a JWT caller carries no `claim.subscription`
+        # for the limiter's binding, so the limiter's 400
+        # ratelimit.missing_attribute is the JWT caller's terminal verdict
+        # there BY DESIGN.
+        - "exists(http.request_headers['x-oidc-token']) & !exists(claim.keyId) & claim.azp != 'maas-client': deny"
+
+routes:
+  # --- Slices 2/3: the model routes (llm: selects on meta.entity_name, which
+  # the host sets from the request body's top-level `model`). ------------------
+  - llm: llama3.2
+    # THE CREDENTIALED HEADLINE ROUTE: the publisher's llama3.2/llama3.2:1b
+    # candidates route to the keyed-ollama proxy and declare the llama_default
+    # reference, so every decision on this route requires one of the two
+    # declared keys — the route opts in with BOTH allowed (the entitlement
+    # narrowing picks the tier's one). The live bind strips the caller's
+    # authorization/x-api-key and sets exactly one provider header: the
+    # proxy's /debug/last shows `x-api-key` = the bound key's fingerprint and
+    # ZERO caller credentials; carol→llama_default, alice→llama_premium; eve→
+    # 403 credential.reference_not_allowed, no provider called; rotate
+    # llama_default and the next silver bind carries the new value, no pod
+    # restart. Real ollama inference runs behind the proxy.
+    # Own counter set per model ("within the model's scope") for BOTH
+    # limiters — request counts AND token budgets; the ollama routes' small
+    # real usage stays far under the token windows, so the clean
+    # request-count sequence is reproducible here too.
+    rate_limits:
+      - name: maas-rl
+        config:
+          namespace: maas-llama
+      - name: maas-token-rl
+        config:
+          namespace: maas-tokens-llama
+    assertions:
+      request:
+        credential:
+          allow: [llama_default, llama_premium]
+
+  - llm: mockmodel
+    # The TOKEN-PATH route (deterministic 600-token replies + the
+    # X-Mock-Usage-Total override) and the KEYLESS-BIND contrast: opted in
+    # with allow_uncredentialed, and the publisher's mockmodel candidate
+    # declares NO credential, so the engine's `NotRequired` selection strips
+    # the caller's credentials and binds nothing — mock-model's /debug/last
+    # shows NO credential headers at all (the stripped-empty leg of the
+    # bound/stripped-empty/untouched three-way contrast; qwen2.5, not opted
+    # in, is the untouched leg). The token admission/exhaustion/reset/
+    # fallback and the SSE-unmetered flows all drive this route; the two
+    # limiters interleave here (200, 200, 429-token, 429-request — the two
+    # 429s distinguishable by X-RateLimit-Limit: 1000 vs 3).
+    rate_limits:
+      - name: maas-rl
+        config:
+          namespace: maas-mockmodel
+      - name: maas-token-rl
+        config:
+          namespace: maas-tokens-mockmodel
+    assertions:
+      request:
+        credential:
+          allow: []
+          allow_uncredentialed: true
+
+  - llm: qwen2.5
+    # NOT opted in — the untouched contrast: a route that did not opt in
+    # produces no plan, so the caller's Authorization passes through
+    # untouched (the documented opt-in semantics; the same keyless publisher
+    # decision that strips on the opted-in routes does NOT strip here,
+    # because only the route's opt-in makes a plan). qwen2.5 routes to
+    # ollama-a (keyless, direct — no proxy); ollama reports no headers, so
+    # the live untouched-route evidence is the /maas-api/v1/whoami echo (no
+    # credential assertions there, so the caller's Authorization is visible).
+    # The request-count exhaustion flow asserts HERE — keyless, not opted
+    # in, no credential interplay, isolated from the credentialed headline
+    # route and the token path (4 calls → 200 200 200 429-request; the small
+    # real usage never trips the token window).
+    rate_limits:
+      - name: maas-rl
+        config:
+          namespace: maas-qwen
+      - name: maas-token-rl
+        config:
+          namespace: maas-tokens-qwen
+
+  # --- Slice 1: the echo/management paths (http: selects on the request line;
+  # exact paths outrank prefixes, longer prefixes outrank shorter). ------------
+  # /v1/models: auth required, excluded from limits (mirrors the reference
+  # TRLP's exclusion; automatic — limiters are only listed on llm: routes).
+  - http: { path: /v1/models }
+    groups: [maas-authed-echo]
+    response:
+      status: 403
+      body: "{\"error\":\"forbidden\"}"
+      headers:
+        Content-Type: application/json
+
+  # Management paths: denied to API-key bearers (claim.keyId is present only
+  # for API-key identities; TokenReview and JWT identities pass through to
+  # the httpbin echo — the reference's TokenReview-can-mint posture; the
+  # claims exclusion keeps a JWT from carrying keyId, so the deny's marker
+  # never fires for them either, matching the patched reference's own
+  # posture). A POST never gets through, whatever the identity: a model-less
+  # one is preempted by `403 llm.model_missing` at classification, and a
+  # model-carrying one is denied by the llm:-layer guard (or earlier by the
+  # limiter's binding for subscription-less identities). The custom response
+  # below renders for bodyless methods.
+  # PRODUCTION CONTRACT NOTE: this claim-marker form fails OPEN if the
+  # maas-api validate response ever omits `keyId` or returns it null — the
+  # rule rests on the directory's "an API-key record always carries keyId"
+  # contract, which nothing checks at load. The documented HARDENING
+  # ALTERNATIVE is the unconditional `"deny"`: it closes the fail-open at
+  # the cost of the TokenReview-can-mint posture — a trade a production
+  # deployment must make explicitly; the demo keeps the marker because the
+  # mint-by-GET flow asserts the reference posture.
+  # The reference's dynamic body/x-ext-auth-reason from the
+  # subscription-info metadata is NOT expressible (static strings only) —
+  # documented gap.
+  - http: { path: /maas-api/v1/api-keys }
+    groups: [maas-authed-echo]
+    authorization:
+      pre_invocation:
+        - "exists(claim.keyId): deny"
+    response:
+      status: 403
+      body: "{\"error\":\"api-key callers may not manage api keys\"}"
+      headers:
+        Content-Type: application/json
+        x-ext-auth-reason: api-key-management
+
+  # (Management-path prefix route — same claim-marker deny as above, with
+  # the same keyId contract dependency and the same unconditional-"deny"
+  # hardening alternative.)
+  - http: { path_prefix: /maas-api/v1/api-keys/ }
+    groups: [maas-authed-echo]
+    authorization:
+      pre_invocation:
+        - "exists(claim.keyId): deny"
+    response:
+      status: 403
+      body: "{\"error\":\"api-key callers may not manage api keys\"}"
+      headers:
+        Content-Type: application/json
+        x-ext-auth-reason: api-key-management
+
+  # --- The header-matcher capability exercise ----------------------------------
+  # PPE 0.9.0 narrows `http:` route selection by request header (exact string
+  # or { regex: … }). This trio is the guide's own SAFE PATTERN, labelled the
+  # capability demo: it is deliberately NOT load-bearing for the MaaS flows
+  # — a small dedicated path under the /maas-api skip prefix so the allowed
+  # case actually reaches the httpbin echo through the publisher's
+  # management_cluster.
+  #   * the EXACT route: `x-demo-channel: partner` (exact values compare
+  #     case-SENSITIVELY; header NAMES case-insensitively) → its policy
+  #     allows, the request reaches the echo → 200;
+  #   * the REGEX route: `(?i)^internal$` (anchored, case-insensitive; a
+  #     repeated header joins with ", " and matches neither) → its own deny
+  #     with a body naming it → 403;
+  #   * the FALLBACK (declared LAST, no conditions — it always matches):
+  #     at-least-as-strict (deny-all), so a non-matching or absent header
+  #     can never reach a WEAKER policy than a matching one — the unsafe
+  #     pattern the guide warns about.
+  # Every condition on a route must match; a non-matching/absent header
+  # means the route does not match and the request falls to the next best
+  # route. An invalid regex fails the load. All three carry the authed-echo
+  # group, so authentication and the canonical-path/spoof guards apply
+  # uniformly.
+  - http:
+      path: /maas-api/header-match
+      headers:
+        x-demo-channel: { regex: "(?i)^internal$" }
+    groups: [maas-authed-echo]
+    authorization:
+      pre_invocation:
+        - "deny"
+    response:
+      status: 403
+      body: "{\"error\":\"header-match: the internal channel is regex-narrowed and denied\"}"
+      headers:
+        Content-Type: application/json
+  - http:
+      path: /maas-api/header-match
+      headers:
+        x-demo-channel: partner
+    groups: [maas-authed-echo]
+  - http: { path: /maas-api/header-match }
+    groups: [maas-authed-echo]
+    authorization:
+      pre_invocation:
+        - "deny"
+    response:
+      status: 403
+      body: "{\"error\":\"header-match: no channel matched (the fallback denied this)\"}"
+      headers:
+        Content-Type: application/json
+
+  # Health bypass: no auth (the reference's top-level `when` skip, expressed
+  # as the empty-steps opt-out). The inherited X-MaaS-* assertion entries
+  # stay harmless here: on_missing defaults to omit.
+  - http: { path: /maas-api/health, method: GET }
+    authentication:
+      replace_inherited: true
+      steps: []
+    authorization:
+      pre_invocation:
+        - "allow"
+
+  # The rest of /maas-api/* (e.g. /maas-api/v1/whoami): auth required; the
+  # X-MaaS-* projection is observable on the httpbin echo (the gateway's
+  # path_rewrite sends it to /anything/maas-api/...). The TokenReview and
+  # JWT probes run on this whoami path.
+  - http: { path_prefix: /maas-api/ }
+    groups: [maas-authed-echo]
+    response:
+      status: 403
+      body: "{\"error\":\"forbidden\"}"
+      headers:
+        Content-Type: application/json
+        x-ext-auth-reason: client-supplied-identity-headers
+
+  # Catch-all: a config declaring http: routes without one is reported at
+  # load. On the praxis-ai gateway, a request that reaches this route (no
+  # model header, no skip path — e.g. /hello) still gets this policy (auth,
+  # the guards) but NO CLUSTER from intelligent_route ("skipped" — the
+  # management paths are the only always-routed non-inference paths), so an
+  # allowed request dies at the load balancer with a bare 500 — never an
+  # inference upstream (the no-candidate outcome, fail-closed by
+  # exhaustion).
+  - http: { path_prefix: / }
+    groups: [maas-authed-echo]
+    response:
+      status: 403
+      body: "{\"error\":\"forbidden\"}"
+      headers:
+        Content-Type: application/json

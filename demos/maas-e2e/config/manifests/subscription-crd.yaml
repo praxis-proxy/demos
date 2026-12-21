@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Demo MaaS Subscription CRD (group maas.opendatahub.io) so the demo is
+# genuinely CR-driven. The schema is intentionally permissive
+# (x-kubernetes-preserve-unknown-fields): it mirrors only the fields the mock
+# MaaS API reads. `spec.id` is the demo tier id (SUBID1/SUBID2/SUBID3 —
+# Kubernetes names must be lowercase, hence metadata.name subid1/2/3),
+# `spec.owner.groups` drive the mock's select, `spec.modelRefs[].tokenRateLimits`
+# carry the reference tier numbers, and `spec.credentials` lists the DECLARED
+# secret names a subscription may use (exactly the shape the policy's
+# `restrict: { allow_credentials: metadata.subscription.credentials }` narrows
+# by — the mock returns them verbatim in the select record).
+#
+# The PPE does NOT watch CRs. The mock MaaS API reads these CRs live through
+# its ServiceAccount (2 s cache; services/maas_api.py), and the tier budgets
+# they describe are materialized into the policy document itself (the
+# `maas-token-rl` limit rows in config/ppe.yaml carry the reference numbers).
+# No controller exists; changing a CR changes the mock's answers, not the
+# policy.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: subscriptions.maas.opendatahub.io
+spec:
+  group: maas.opendatahub.io
+  scope: Namespaced
+  names: { kind: Subscription, listKind: SubscriptionList, plural: subscriptions, singular: subscription }
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources: { status: {} }
+    additionalPrinterColumns:
+    - { name: Tier, type: string, jsonPath: ".metadata.labels.maas-tier" }
+    - { name: Priority, type: integer, jsonPath: ".spec.priority" }
+    - { name: Phase, type: string, jsonPath: ".status.phase" }
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+            properties:
+              priority: { type: integer }
+              owner:
+                type: object
+                properties:
+                  groups: { type: array, items: { type: object, properties: { name: { type: string } } } }
+                  users: { type: array, items: { type: string } }
+              modelRefs:
+                type: array
+                items:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  properties:
+                    name: { type: string }
+                    namespace: { type: string }
+                    tokenRateLimits:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          limit: { type: integer }
+                          window: { type: string }
+          status:
+            type: object
+            x-kubernetes-preserve-unknown-fields: true

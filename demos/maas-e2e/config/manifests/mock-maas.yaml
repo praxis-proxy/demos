@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# The mock MaaS API deployment. tools/up.sh creates ConfigMaps `mock-maas-src`
+# (services/maas_api.py) and `mock-maas-data` (services/api-keys.json,
+# services/subscriptions.json as the static fallback) and seds the source
+# checksum into CHECKSUM.
+apiVersion: v1
+kind: Namespace
+metadata: { name: maas }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: mock-maas, namespace: maas }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: mock-maas-subscriptions }
+rules:
+- apiGroups: ["maas.opendatahub.io"]
+  resources: ["subscriptions"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: mock-maas-subscriptions }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: mock-maas-subscriptions }
+subjects:
+- { kind: ServiceAccount, name: mock-maas, namespace: maas }
+---
+# ConfigMaps `mock-maas-src` (maas_api.py) and `mock-maas-data` (api-keys.json, subscriptions-fallback.json)
+# are created by tools/up.sh from services/.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-maas
+  namespace: maas
+  labels: { app: mock-maas }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: mock-maas }
+  template:
+    metadata:
+      labels: { app: mock-maas }
+      annotations:
+        demo/checksum: "CHECKSUM"
+    spec:
+      serviceAccountName: mock-maas
+      containers:
+      - name: api
+        image: docker.io/library/python:3.12-alpine
+        command: ["python3", "-u", "/app/maas_api.py"]
+        env:
+        - { name: MAAS_NAMESPACE, value: maas }
+        ports:
+        - { containerPort: 8080, name: http }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+          periodSeconds: 3
+        volumeMounts:
+        - { name: src, mountPath: /app }
+        - { name: data, mountPath: /etc/maas }
+      volumes:
+      - name: src
+        configMap: { name: mock-maas-src }
+      - name: data
+        configMap: { name: mock-maas-data }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mock-maas, namespace: maas }
+spec:
+  selector: { app: mock-maas }
+  ports:
+  - { name: http, port: 8080, targetPort: 8080 }

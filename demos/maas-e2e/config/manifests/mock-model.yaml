@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Deterministic-usage mock inference endpoint (services/mock_model.py): fixed
+# 600 tokens/response by default.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-model
+  namespace: providers
+  labels: { app: mock-model }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: mock-model }
+  template:
+    metadata:
+      labels: { app: mock-model }
+      annotations:
+        demo/checksum: "CHECKSUM"
+    spec:
+      containers:
+      - name: mock
+        image: docker.io/library/python:3.12-alpine
+        command: ["python3", "-u", "/app/mock_model.py"]
+        env:
+        - { name: USAGE_PROMPT, value: "100" }
+        - { name: USAGE_COMPLETION, value: "500" }
+        ports:
+        - { containerPort: 8080, name: http }
+        readinessProbe:
+          httpGet: { path: /healthz, port: 8080 }
+          periodSeconds: 3
+        volumeMounts:
+        - { name: src, mountPath: /app }
+      volumes:
+      - name: src
+        configMap: { name: mock-model-src }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mock-model, namespace: providers }
+spec:
+  selector: { app: mock-model }
+  ports:
+  - { name: http, port: 8080, targetPort: 8080 }

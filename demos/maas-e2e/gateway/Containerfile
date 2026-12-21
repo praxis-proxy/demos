@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Builds `praxis-ai` (the praxis-ai-proxy binary) from a copy of the praxis-ai
+# tree that tools/build-gateway.sh stages under work/build/praxis-ai2/ (the
+# tree only — the Cargo.toml/Cargo.lock adjustments happen on the host, see
+# that script's header). The cache-mount ids are shared by every build of this
+# demo, so a rebuild reuses the registry and target caches.
+FROM docker.io/library/rust:1.96-alpine3.24 AS builder
+ENV RUSTFLAGS="-C target-feature=-crt-static"
+RUN apk add --no-cache musl-dev pkgconf cmake make g++ openssl-dev
+WORKDIR /src
+COPY praxis-ai praxis-ai
+ARG GATEWAY_FEATURES="full"
+ARG GATEWAY_PROFILE="release"
+WORKDIR /src/praxis-ai
+RUN --mount=type=cache,id=maas-e2e-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=maas-e2e-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=maas-e2e-target,target=/src/praxis-ai/target,sharing=locked \
+    cargo build --locked --profile "${GATEWAY_PROFILE}" -p praxis-ai-proxy --no-default-features --features "${GATEWAY_FEATURES}" \
+    && cp "target/$( [ "${GATEWAY_PROFILE}" = dev ] && echo debug || echo "${GATEWAY_PROFILE}" )/praxis-ai" /usr/local/bin/praxis-ai
+
+FROM docker.io/library/alpine:3.24
+RUN apk add --no-cache ca-certificates libcrypto3 libssl3 libgcc \
+    && addgroup -S praxis && adduser -S -G praxis -h /nonexistent -s /sbin/nologin praxis \
+    && mkdir -p /etc/praxis /var/lib/praxis && chown praxis:praxis /var/lib/praxis
+COPY --from=builder --chmod=0555 /usr/local/bin/praxis-ai /usr/local/bin/praxis-ai
+RUN ln -s praxis-ai /usr/local/bin/praxis
+USER praxis:praxis
+WORKDIR /etc/praxis
+EXPOSE 8080 9901
+ENTRYPOINT ["praxis-ai"]

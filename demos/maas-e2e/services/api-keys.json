@@ -1,0 +1,88 @@
+{
+  "_comment": "SPDX-License-Identifier: Apache-2.0 | Copyright (c) 2026 Praxis Contributors — the demo's API keys (all fake). gold SUBID1: alice/bob; silver SUBID2: carol/dan; free SUBID3: eve/frank; sk-oai-revoked answers valid:false.",
+  "keys": {
+    "sk-oai-gold-alice": {
+      "userId": "key-0001",
+      "username": "alice",
+      "groups": [
+        "maas-gold",
+        "system:authenticated"
+      ],
+      "subscription": "SUBID1",
+      "keyId": "key-0001",
+      "keyName": "alice-gold",
+      "revoked": false
+    },
+    "sk-oai-gold-bob": {
+      "userId": "key-0002",
+      "username": "bob",
+      "groups": [
+        "maas-gold",
+        "system:authenticated"
+      ],
+      "subscription": "SUBID1",
+      "keyId": "key-0002",
+      "keyName": "bob-gold",
+      "revoked": false
+    },
+    "sk-oai-silver-carol": {
+      "userId": "key-0003",
+      "username": "carol",
+      "groups": [
+        "maas-silver",
+        "system:authenticated"
+      ],
+      "subscription": "SUBID2",
+      "keyId": "key-0003",
+      "keyName": "carol-silver",
+      "revoked": false
+    },
+    "sk-oai-silver-dan": {
+      "userId": "key-0004",
+      "username": "dan",
+      "groups": [
+        "maas-silver",
+        "system:authenticated"
+      ],
+      "subscription": "SUBID2",
+      "keyId": "key-0004",
+      "keyName": "dan-silver",
+      "revoked": false
+    },
+    "sk-oai-free-eve": {
+      "userId": "key-0005",
+      "username": "eve",
+      "groups": [
+        "maas-free",
+        "system:authenticated"
+      ],
+      "subscription": "SUBID3",
+      "keyId": "key-0005",
+      "keyName": "eve-free",
+      "revoked": false
+    },
+    "sk-oai-free-frank": {
+      "userId": "key-0006",
+      "username": "frank",
+      "groups": [
+        "maas-free",
+        "system:authenticated"
+      ],
+      "subscription": "SUBID3",
+      "keyId": "key-0006",
+      "keyName": "frank-free",
+      "revoked": false
+    },
+    "sk-oai-revoked": {
+      "userId": "key-0099",
+      "username": "mallory",
+      "groups": [
+        "maas-gold"
+      ],
+      "subscription": "SUBID1",
+      "keyId": "key-0099",
+      "keyName": "mallory-revoked",
+      "revoked": true
+    }
+  }
+}
