@@ -1,0 +1,70 @@
+# Policy document for the token rate-limit demo (loaded by the `policy` filter).
+#
+# Context: AI agents call a shared model through the gateway. The gateway caps how
+# many tokens each agent may consume per model, and how many tokens the model as a
+# whole may serve, in the unit the provider bills: tokens.
+#
+# Two plugins:
+#   identity/jwt        verifies the agent's RS256 token and resolves subject.id
+#                       from its `sub` claim.
+#   ratelimit/limitador counts TOKENS at two hooks. `ratelimit.llm_input` denies a
+#                       request once a counter has reached its budget;
+#                       `ratelimit.llm_output` charges the usage the model reported.
+#
+# One limiter, two limits (a request is admitted only if every matching counter has
+# room, and the reported tokens are charged to every matching counter):
+#   * per agent, per model: keyed on (subject_id, model).
+#   * shared per model:     keyed on the model alone, for `small` only.
+#
+# A caller-supplied header is never bound, so it cannot be a limit key.
+
+plugins:
+  - name: jwt-agent
+    kind: identity/jwt
+    hooks: [identity.resolve]
+    on_error: fail
+    capabilities: [perform_http]
+    config:
+      credential:
+        kind: header
+        name: Authorization
+      trusted_issuers:
+        - issuer: "https://jwt-issuer.praxis.local"
+          audiences: ["policy-ratelimit-tokens"]
+          algorithms: ["RS256"]
+          decoding_key:
+            kind: jwks_url
+            url: "http://127.0.0.1:8889/jwks.json"
+            insecure_http: true
+      claim_mapper: standard
+
+  - name: token-limit
+    kind: ratelimit/limitador
+    hooks: [ratelimit.llm_input, ratelimit.llm_output]
+    capabilities: [read_subject]
+    config:
+      namespace: llm-tokens
+      unit: tokens
+      # Charged when a completion reports no usage (or zero), so omitting the
+      # report cannot make a call free.
+      missing_usage_charge: 40
+      bindings:
+        subject_id: subject.id
+        model: llm.model.id
+      limits:
+        # Per agent, per model.
+        - max: 90
+          seconds: 600
+          variables: [subject_id, model]
+        # Shared by all agents, `small` only.
+        - max: 150
+          seconds: 600
+          conditions: ["model == 'small'"]
+
+global:
+  authentication:
+    - jwt-agent
+
+routes:
+  - llm: "*"
+    rate_limits: [token-limit]
