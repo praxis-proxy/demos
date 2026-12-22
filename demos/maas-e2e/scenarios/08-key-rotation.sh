@@ -52,6 +52,13 @@ if [ -f "$STATE" ]; then
       NOTE "the record stays in $STATE — re-run the scenario (it recovers) or restore manually"
       finish
     fi
+  elif [ "$cur" = "$base" ]; then
+    # The prior run's rotation never landed (pre-write failure, or the
+    # test-and-replace refused): the Secret still holds the recorded
+    # baseline — nothing to recover, the record is spent.
+    rm -f "$STATE"
+    NOTE "a prior run left its record, but the Secret still holds that run's recorded baseline"
+    NOTE "(its rotation never landed); nothing to recover"
   else
     NOTE "an interrupted prior run left $STATE, but the Secret does not match that run's"
     NOTE "recorded rotation (llama_default now $(key_fp "$cur"); recorded $(key_fp "$rot"));"
@@ -84,13 +91,21 @@ if ! jq -n --arg baseline "$pre_val" --arg rotated "$new_val" \
 fi
 # Expected=$pre_val: an atomic test-and-replace — an operator rotation since
 # the baseline read makes the patch fail (Secret untouched), closing the
-# read-to-write window, and the stale record is discarded with a report.
-if ! KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$new_val" "$pre_val"; then
-  cur="$(provider_key llama_default)"
-  NOTE "llama_default no longer holds the baseline (now $(key_fp "${cur:-<unreadable>}"),"
-  NOTE "expected $(key_fp "$pre_val")); the Secret is left untouched — an overlapping rotation owns it"
-  rm -f "$STATE"
-  _check "the rotation applied to this scenario's own baseline" "applied" "refused"
+# read-to-write window. The RECORD IS KEPT on any nonzero result: only exit 3
+# (the test op) proves nothing was written — a projection timeout or a pod
+# replacement can fail the helper AFTER the patch committed, and then the
+# record is the only copy of the baseline. The next run's recovery decides
+# from the live Secret.
+KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$new_val" "$pre_val"
+rrc=$?
+if [ "$rrc" != 0 ]; then
+  case "$rrc" in
+    3) NOTE "the test-and-replace refused: the Secret did not hold the baseline (an overlapping rotation owns it); nothing written";;
+    2) NOTE "the helper stopped before writing (gateway unstable or no single Ready pod); nothing written";;
+    *) NOTE "the write may have committed but the projection could not be confirmed (helper exit $rrc); which value the Secret holds is not asserted";;
+  esac
+  NOTE "the recovery record stays in $STATE — the next run's recovery decides from the live Secret"
+  _check "the rotation applied to this scenario's own baseline" "applied" "refused (exit $rrc)"
   finish
 fi
 _check "the rotate script exited 0 (projected into the SAME pod)" 0 "$?"

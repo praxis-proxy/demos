@@ -61,7 +61,7 @@ step "The proxy genuinely enforces: a wrong key direct on the proxy -> 401"
 # exempt from the ingress policy). The toolbox is correctly BLOCKED by
 # keyed-ollama-gateway-only — PPE is the sole pod-network path to the proxy —
 # so the enforcement probe rides the same forward the debug reads use.
-keyed_dbg >/dev/null 2>&1 || true
+keyed_forward >/dev/null 2>&1 || true
 wcode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
   -X POST "http://localhost:$KEYED_PF_PORT/v1/chat/completions" \
   -H 'x-api-key: sk-bogus-key-000000000000000000000' -H 'Content-Type: application/json' \

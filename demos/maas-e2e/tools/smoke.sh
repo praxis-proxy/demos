@@ -15,7 +15,16 @@ ready() { [ "$($K -n "$1" get deploy "$2" -o jsonpath='{.status.readyReplicas}' 
 chk "mock-maas health" 200 "$HERE/call.sh" maas-api
 chk "mock-maas validates sk-oai-gold-alice" 200 "$HERE/call.sh" maas-api --path /internal/v1/api-keys/validate --data '{"key":"sk-oai-gold-alice"}'
 chk "mock-model chat" 200 "$HERE/call.sh" mock-model --chat mockmodel
-if has -n providers deploy/keyed-ollama; then chk "keyed-ollama: no provider key -> 401" 401 "$HERE/call.sh" keyed-ollama --method POST --path /v1/chat/completions --data '{"model":"llama3.2","messages":[{"role":"user","content":"hi"}]}'; fi
+if has -n providers deploy/keyed-ollama; then
+  # Through the sanctioned localhost port-forward: the toolbox path is
+  # correctly blocked by keyed-ollama-gateway-only (PPE is the sole
+  # pod-network path to the proxy), so the probe rides the same forward the
+  # scenarios' debug reads use.
+  kport="$(keyed_forward)"
+  chk "keyed-ollama: no provider key -> 401" 401 curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
+    -X POST "http://localhost:${kport:-1}/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model":"llama3.2","messages":[{"role":"user","content":"hi"}]}'
+fi
 if has -n ppe deploy/ppegw; then
   chk "gateway: no credential -> 401" 401 "$HERE/call.sh" gateway --none
   chk "gateway: invalid key -> 401" 401 "$HERE/call.sh" gateway --invalid

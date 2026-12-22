@@ -21,3 +21,36 @@ REPOS_DIR="${REPOS_DIR:-$(cd "$DEMO_DIR/../../.." 2>/dev/null && pwd)}"
 K="kubectl --context $CTX"
 GW_NS=ppe
 mkdir -p "$BUILD"
+
+# The keyed proxy's sanctioned Mac-side access: the localhost port-forward
+# (kubectl port-forward traffic enters from the node, which the proxy's
+# ingress policy does not govern — the toolbox path is correctly blocked,
+# PPE being the sole pod-network path). The forward registers in the
+# port-forward manager's own PID dir under the manager's own name, so
+# `portforward.sh start` reuses it and `stop` cleans it up, and is bound to
+# the current cluster context so a second cluster never reads the first's
+# debug data.
+KEYED_PF_PORT=18088
+keyed_forward() { # ensure the forward for THIS cluster; echo the port ("" on failure)
+  local pd="$WORK/pf" pidfile="$WORK/pf/keyed-ollama.pid" ctxfile="$WORK/pf/keyed-ollama.ctx"
+  mkdir -p "$pd"
+  if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+    if [ -f "$ctxfile" ] && [ "$(cat "$ctxfile" 2>/dev/null)" = "$CLUSTER" ] \
+       && curl -s --max-time 2 "http://localhost:$KEYED_PF_PORT/debug/last" >/dev/null 2>&1; then
+      echo "$KEYED_PF_PORT"; return
+    fi
+    # Alive but bound to another cluster (or wedged): kill it, wait the port out.
+    kill "$(cat "$pidfile")" 2>/dev/null || true; rm -f "$pidfile" "$ctxfile"
+    for i in $(seq 1 20); do
+      curl -s --max-time 1 "http://localhost:$KEYED_PF_PORT" >/dev/null 2>&1 || break; sleep 0.2
+    done
+  fi
+  nohup $K -n providers port-forward svc/keyed-ollama "$KEYED_PF_PORT:8080" >"$pd/keyed-ollama.log" 2>&1 &
+  echo $! > "$pidfile"; echo "$CLUSTER" > "$ctxfile"; disown 2>/dev/null || true
+  for i in $(seq 1 30); do
+    curl -s --max-time 2 "http://localhost:$KEYED_PF_PORT/debug/last" >/dev/null 2>&1 && { echo "$KEYED_PF_PORT"; return; }
+    kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null || break
+    sleep 0.2
+  done
+  echo ""
+}
