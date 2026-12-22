@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Ingress isolation for the provider path — the production shape of the
+# demo's stated boundary: the gateway enforces the routed path, so
+# ollama-b answers ONLY the keyed proxy and ollama-a ONLY the gateway
+# pods, and the keyed proxy itself answers ONLY the gateway (PPE remains
+# the sole path to credentialed inference; the proxy is a mock that
+# attests the bind, never the authorization plane). The selectors match
+# the Deployments' own labels (app: keyed-ollama / app: ppegw in ppe).
+#
+# VERIFIED ENFORCEMENT: kindnetd in the current kindest/node image (verified
+# against v1.37.0 / kindnetd v20260820-69b56db7) enforces these policies —
+# with them applied, a toolbox pod cannot reach either raw Service; with them
+# deleted, it can. The demo's cluster therefore enforces the production shape
+# as written: ollama-b answers only the keyed proxy, ollama-a only the gateway
+# pods, and direct in-cluster calls (tools/call.sh ollama-a / ollama-b) from
+# any other pod are blocked. The localhost FORWARD_PROVIDERS=1 port-forwards
+# still work (kubectl port-forward traffic enters from the node, which these
+# ingress policies do not cover). On any policy-capable CNI an adopter runs
+# (Calico, Cilium, ...), the same shape closes the raw path exactly as
+# intended.
+---
+# keyed-ollama (the credentialed route's enforcing proxy): ingress only
+# from the gateway pods. With this, PPE is the sole network path to
+# credentialed llama3.2 inference — a pod that reaches the proxy directly
+# cannot exist.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keyed-ollama-gateway-only
+  namespace: providers
+spec:
+  podSelector:
+    matchLabels: { app: keyed-ollama }
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: ppe }
+      podSelector:
+        matchLabels: { app: ppegw }
+    ports:
+    - { protocol: TCP, port: 8080 }
+---
+# ollama-b (llama3.2 — the credentialed route's upstream): ingress only from
+# the keyed-ollama pods. Nothing else may reach raw inference on it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ollama-b-keyed-only
+  namespace: providers
+spec:
+  podSelector:
+    matchLabels: { app: ollama-b }
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: { app: keyed-ollama }
+    ports:
+    - { protocol: TCP, port: 11434 }
+---
+# ollama-a (qwen2.5 — the keyless route's upstream): ingress only from the
+# gateway pods (namespace ppe, the label the ppegw Deployment selects).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ollama-a-gateway-only
+  namespace: providers
+spec:
+  podSelector:
+    matchLabels: { app: ollama-a }
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: ppe }
+      podSelector:
+        matchLabels: { app: ppegw }
+    ports:
+    - { protocol: TCP, port: 11434 }

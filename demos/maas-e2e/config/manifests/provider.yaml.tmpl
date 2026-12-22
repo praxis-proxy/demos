@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Rendered per ollama by tools/up.sh (envsubst: NAME PMODEL ALIAS). Real,
+# keyless inference upstream. Service ollama-${NAME}.providers:11434 serves
+# the OpenAI-compatible /v1/chat/completions (and /v1/models). Models are
+# pulled at start (hostPath cache on the Kind node, so recreating the pod does
+# not re-pull) and an alias tag ${ALIAS} -> ${PMODEL} is created, so clients
+# can ask for either name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama-${NAME}
+  namespace: providers
+  labels: { app: ollama-${NAME} }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: ollama-${NAME} }
+  template:
+    metadata:
+      labels: { app: ollama-${NAME} }
+    spec:
+      containers:
+      - name: ollama
+        image: docker.io/ollama/ollama:latest
+        imagePullPolicy: IfNotPresent
+        env:
+        - { name: MODEL, value: "${PMODEL}" }
+        - { name: ALIAS, value: "${ALIAS}" }
+        - { name: OLLAMA_KEEP_ALIVE, value: "-1" }
+        - { name: OLLAMA_NUM_PARALLEL, value: "2" }
+        command: ["sh", "-c"]
+        args:
+        - |
+          ollama serve &
+          pid=$!
+          until ollama list >/dev/null 2>&1; do sleep 1; done
+          echo "pulling ${MODEL}"
+          until ollama pull "${MODEL}"; do echo "pull failed, retrying in 5s"; sleep 5; done
+          until ollama cp "${MODEL}" "${ALIAS}"; do echo "alias cp failed, retrying in 5s"; sleep 5; done
+          ollama run "${MODEL}" "hi" >/dev/null 2>&1 || true   # warm the model into memory
+          # Readiness marker only AFTER the alias exists: gateway requests
+          # use the ${ALIAS} name, so a Ready pod without it would fail them.
+          touch /tmp/ready
+          echo "ready: ${MODEL} (alias ${ALIAS})"
+          wait $pid
+        ports:
+        - { containerPort: 11434, name: http }
+        readinessProbe:
+          exec: { command: ["test", "-f", "/tmp/ready"] }
+          periodSeconds: 5
+          failureThreshold: 600
+        resources:
+          requests: { cpu: 500m, memory: 1Gi }
+        volumeMounts:
+        - { name: models, mountPath: /root/.ollama }
+      volumes:
+      - name: models
+        hostPath: { path: /var/lib/maas-ppe/ollama-${NAME}, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ollama-${NAME}, namespace: providers }
+spec:
+  selector: { app: ollama-${NAME} }
+  ports:
+  - { name: http, port: 11434, targetPort: 11434 }

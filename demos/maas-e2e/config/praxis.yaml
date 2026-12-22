@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Praxis host config — the RHOAI/MaaS demo gateway. Deployed by
+# tools/redeploy.sh as ConfigMap ppe/ppegw-host-config → /etc/praxis/config.yaml;
+# the policy document lands at /etc/praxis/policy/policy.yaml (and under its own
+# basename), so `config_path` below uses the always-works path.
+#
+# The gateway binary is `praxis-ai` (image built by tools/build-gateway.sh at
+# the revision in gateway/REV), and the filter chain is
+#   model_to_header → intelligent_route (the publisher) → policy (the binder)
+#   → path_rewrite → load_balancer.
+# `intelligent_route` PUBLISHES the RouteDecision (the cluster plus the
+# Kubernetes Secret reference the selected candidate needs). Whenever the
+# loaded policy document carries `request.credential` blocks (config/ppe.yaml
+# does), pipeline validation demands EXACTLY ONE decision publisher ahead of
+# the binder, refuses any other cluster selector before it, refuses anything
+# after it that could re-route or write the credential headers, and refuses
+# any OTHER upstream-credential injector beside it (a chain without a
+# publisher refuses the load with "no filter in this pipeline publishes a
+# route decision"; a chain with praxis-ai's legacy `credential_inject` beside
+# the binder refuses with "one pipeline has one credential owner" —
+# tools/acceptance.sh asserts the first refusal).
+# `model_to_header` runs FIRST (it promotes the body's `model` to the
+# reserved X-Model the publisher reads; a caller's own X-Model is replaced);
+# `policy` still precedes `path_rewrite`, so the PPE matches its `http:`
+# routes on the ORIGINAL request line and the "auth is evaluated before
+# URLRewrite" parity holds.
+#
+# Non-inference traffic (the /maas-api/* echo + management paths, /v1/models,
+# /health): intelligent_route's `skip_paths` bypasses model lookup and
+# `management_cluster: httpbin` supplies the upstream — management-path
+# requests select httpbin and publish a decision that needs NO credential.
+# A request with no model header and no skip path is "skipped" with NO
+# cluster and dies at the load balancer (a bare 500) — never an inference
+# upstream; the policy still runs on such paths first (auth precedes the
+# failure), which is why the TokenReview/JWT probes run on the whoami echo.
+#
+# BUILD: tools/build-gateway.sh builds praxis-ai at gateway/REV pinning the
+# released `praxis-policy` (the PPE) at the version Praxis core requires,
+# with three scratch edits on the copy while praxis-ai main lags the release
+# (the ppe pin bump, the `policy-builtins` feature, the lock refresh) — see
+# that script's header.
+#
+# LOAD-TIME SECRETS RESOLUTION: the policy engine resolves every declared
+# `secrets.values` entry AT LOAD — both `llama_default` and `llama_premium`
+# must exist in Secret ppe/provider-credentials (and be projected under
+# /run/secrets/ppe) BEFORE the rollout, or the pod crash-loops with
+# "resolved to nothing". tools/redeploy.sh stages them.
+#
+# TokenReview TLS trust: the deployment sets
+# `SSL_CERT_FILE=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` (the
+# kind CA); policy callouts dial with the platform trust store, so that env
+# var is what makes `https://kubernetes.default.svc` verify.
+
+listeners:
+  - name: gateway
+    # In-cluster listener behind Service ppegw (ns ppe).
+    address: "0.0.0.0:8080"
+    filter_chains: [main]
+
+# Admin metrics listener (forwarded to localhost:19902 by
+# tools/portforward.sh). The non-loopback bind is deliberate for the demo
+# (the host warns about it at validation — expected, recorded; nothing in
+# the demo depends on the endpoint).
+admin:
+  metrics_address: "0.0.0.0:9902"
+
+filter_chains:
+  - name: main
+    filters:
+      # 1. Promote the request body's `model` to X-Model (a caller's own
+      #    X-Model is replaced). The publisher below matches on it. The
+      #    promotion happens during the request pre-read, so the header
+      #    exists when the publisher matches; it must run BEFORE the
+      #    publisher, and `policy` still sees the original headers.
+      #    UNCONDITIONAL on purpose: a path condition would leave a
+      #    client-sent X-Model alive on other paths, and the publisher
+      #    routes on it — a stray "GET /hello" could then reach an inference
+      #    upstream. Promoting unconditionally replaces the caller's header
+      #    everywhere (no model in the body → the header is absent → the
+      #    request cannot match a keyed candidate), which is what the "never
+      #    an inference upstream" property requires.
+      - filter: model_to_header
+        header: X-Model
+
+      # 2. The publisher: picks the cluster for the model AND publishes the
+      #    RouteDecision (cluster + Secret reference) the binder below
+      #    consumes. Candidates may carry a credential REFERENCE with
+      #    `strategy` (`bearer_token`|`apikey`) and `secretRef`
+      #    (namespace/name/key) — a reference, never a value; a candidate
+      #    without `credential:` publishes the keyless `NotRequired`
+      #    decision. Candidates:
+      #      * llama3.2 (+`:1b`) → keyed-ollama + the `llama_default`
+      #        reference (apikey) — THE CREDENTIALED INFERENCE PATH: the
+      #        keyed-ollama proxy fronting ollama-b validates the bound
+      #        x-api-key (401 without it) and fingerprints arrivals at
+      #        /debug/last. ONE reference for both tiers: the policy's two
+      #        mapping rows share it and the per-tier entitlement selects
+      #        the key (gold binds llama_premium, silver llama_default; free
+      #        is refused with 403 credential.reference_not_allowed). The
+      #        publisher declares one reference and knows nothing about
+      #        entitlements.
+      #      * qwen2.5 (+`:0.5b`) → ollama-a, keyless, NOT opted in — the
+      #        untouched contrast (the caller's Authorization passes through;
+      #        no plan on a non-opted route).
+      #      * mockmodel → mock-model, keyless, opted in — the token path
+      #        (deterministic 600-token usage) and the stripped-empty
+      #        `NotRequired` contrast (/debug/last shows no credential
+      #        headers).
+      #    NO FALLBACK: there is deliberately no bare /v1/chat/completions
+      #    catch-all candidate, and an unlisted model gets no cluster — the
+      #    client sees the router's empty 404 (the policy's `403
+      #    llm.no_route` shows in the gateway log, not on the wire);
+      #    unmatched
+      #    bodyless traffic gets no cluster at all (the 500 noted above) —
+      #    never an inference upstream. `clusters:` is the authoritative
+      #    allowlist checked against the load balancer below;
+      #    `management_cluster` is always reported.
+      - filter: intelligent_route
+        local_site: site-a
+        model_header: X-Model
+        skip_paths: [/maas-api, /v1/models, /health]
+        management_cluster: httpbin
+        clusters: [keyed-ollama, ollama-a, mock-model, httpbin]
+        candidates:
+          - kind: inference_model
+            name: llama3.2
+            site: site-a
+            cluster: keyed-ollama
+            credential:
+              strategy: apikey
+              secretRef: { name: provider-credentials, namespace: ppe, key: llama_default }
+          - kind: inference_model
+            name: "llama3.2:1b"
+            site: site-a
+            cluster: keyed-ollama
+            credential:
+              strategy: apikey
+              secretRef: { name: provider-credentials, namespace: ppe, key: llama_default }
+          - { kind: inference_model, name: qwen2.5, site: site-a, cluster: ollama-a }
+          - { kind: inference_model, name: "qwen2.5:0.5b", site: site-a, cluster: ollama-a }
+          - { kind: inference_model, name: mockmodel, site: site-a, cluster: mock-model }
+
+      # 3. Policy (the binder): identity (the first_applicable group), APL
+      #    authorization (the cap steps, the guards, fetch + restrict), BOTH
+      #    in-process limiters (request counts at ratelimit.post_identity;
+      #    token admission at ratelimit.llm_input and settlement at
+      #    ratelimit.llm_output), the X-MaaS-* projection — and, after the
+      #    publisher's decision, the routed credential bind (one header to
+      #    set, or a coded `credential.*` denial).
+      - filter: policy
+        # Whatever tools/redeploy.sh deploys via `POLICY_FILE=...` lands here
+        # (dual-mounted as policy.yaml and its own basename — swapping
+        # documents is NOT a `config_path` edit alone). The maintained pair
+        # is config/ppe.yaml, which loads on the released PPE: the
+        # `first_applicable:` group, the two-rows-one-reference mapping,
+        # both limiters and the header-match trio all register.
+        config_path: /etc/praxis/policy/policy.yaml
+        init_timeout_secs: 30
+        # read_write is REQUIRED, not cosmetic: the token limiter's settle
+        # reads `usage` from the buffered response, and the filter REFUSES to
+        # load a token limiter under read_only; it also sets
+        # Accept-Encoding: identity upstream so the body is readable.
+        body_access: read_write
+        # Policy callout egress: the bundled transport refuses private
+        # destinations unless the host names them. Narrower than
+        # `allow_private_idp: true`.
+        #   mock-maas       api-key directory + subscription select
+        #   kubernetes      TokenReview
+        #   keycloak        the oidc-jwt resolver's issuer discovery/JWKS fetch
+        trusted_private_endpoints:
+          - mock-maas.maas.svc.cluster.local   # api-key directory + subscription select
+          - kubernetes.default.svc             # TokenReview
+          - kubernetes.default.svc.cluster.local
+          - keycloak.keycloak.svc.cluster.local  # oidc-jwt issuer discovery/JWKS
+        llm:
+          # Deny a request whose body carries no usable top-level `model`,
+          # and a model no `llm:` route selects. Both are defaults (written
+          # out for the demo); promote_params keeps its default list.
+          require_model: true
+          require_route: true
+        # Declared `secrets:` values (the provider key volume) are re-read
+        # off the request path every refresh_interval_secs, plus a file-watch
+        # fast path for Kubernetes Secret volume updates — rotation without a
+        # restart (tools/rotate-secret.sh rewrites the Secret; the ROUTED
+        # bind on the llama route rides the same refresh — the next bind
+        # carries the new value).
+        secrets:
+          refresh_interval_secs: 60
+          watch_files: true
+
+      # 4. Rewrite non-inference paths to httpbin's /anything/<path> echo.
+      #    The PPE policy has already matched its http: routes on the
+      #    ORIGINAL path by now; the publisher above matched the model header
+      #    (or skipped). httpbin receives ONLY the identity projection and
+      #    the management/models echo traffic — NO credential leg (the echo
+      #    never sees a provider key). The rebuild also neutralizes
+      #    non-origin-form request targets (a target such as
+      #    `x:/maas-api/v1/api-keys` would parse to uri.path "/" for the
+      #    policy while the wire keeps the raw bytes; rewriting rebuilds the
+      #    target from the rewritten path, so httpbin receives
+      #    /anything/... — exploitable only in a topology without such a
+      #    rebuild, upstream-worthy).
+      - filter: path_rewrite
+        add_prefix: /anything
+        conditions:
+          - unless:
+              path: /v1/chat/completions
+
+      # 5. Load balancer: the clusters. Endpoints are FQDNs WITH a trailing
+      #    dot (the host's DNS search list would otherwise leak into the
+      #    cluster). Every cluster name matches the publisher's `clusters:`
+      #    allowlist above and the PPE mapping rows' `clusters:`
+      #    (config/ppe.yaml): keyed-ollama receives the BOUND key for the
+      #    llama candidates (the proxy 401s without it; /debug/last is the
+      #    evidence path); ollama-a receives the caller's Authorization
+      #    untouched (qwen2.5, not opted in); mock-model receives nothing
+      #    (mockmodel, keyless NotRequired); httpbin receives the identity
+      #    projection only.
+      - filter: load_balancer
+        clusters:
+          - name: keyed-ollama
+            endpoints:
+              - keyed-ollama.providers.svc.cluster.local.:8080
+          - name: ollama-a
+            endpoints:
+              - ollama-a.providers.svc.cluster.local.:11434
+          - name: mock-model
+            endpoints:
+              - mock-model.providers.svc.cluster.local.:8080
+          - name: httpbin
+            endpoints:
+              - httpbin.providers.svc.cluster.local.:8000
+
+# Hard body ceilings (a Praxis config without both fails validation unless
+# insecure_options.allow_unbounded_body is set).
+body_limits:
+  max_request_bytes: 10485760   # 10 MiB, matches the policy filter's buffer
+  max_response_bytes: 10485760  # 10 MiB
+
+# Demo-only relaxations (recorded, not silent; both are required for the
+# in-cluster private-IP upstreams):
+#   allow_private_endpoints — cluster endpoints resolve to pod IPs;
+#   allow_private_upstreams — runtime DNS answers are RFC 1918 pod IPs.
+insecure_options:
+  allow_private_endpoints: true
+  allow_private_upstreams: true

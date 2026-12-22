@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Keyed LLM proxy in front of ollama-b (services/keyed_ollama.py). Needs
+# namespace ppe to exist (the Role below); tools/up.sh creates it. ConfigMap
+# keyed-ollama-src is created by tools/up.sh from the .py file.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: keyed-ollama, namespace: providers }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: keyed-ollama-read-provider-credentials, namespace: ppe }
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["provider-credentials"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: keyed-ollama-read-provider-credentials, namespace: ppe }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: keyed-ollama-read-provider-credentials }
+subjects:
+- { kind: ServiceAccount, name: keyed-ollama, namespace: providers }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keyed-ollama
+  namespace: providers
+  labels: { app: keyed-ollama }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: keyed-ollama }
+  template:
+    metadata:
+      labels: { app: keyed-ollama }
+      annotations:
+        demo/checksum: "CHECKSUM"
+    spec:
+      serviceAccountName: keyed-ollama
+      containers:
+      - name: proxy
+        image: docker.io/library/python:3.12-alpine
+        command: ["python3", "-u", "/app/keyed_ollama.py"]
+        env:
+        - { name: UPSTREAM_HOST, value: ollama-b.providers.svc.cluster.local }
+        - { name: UPSTREAM_PORT, value: "11434" }
+        ports:
+        - { containerPort: 8080, name: http }
+        readinessProbe:
+          httpGet: { path: /healthz, port: 8080 }
+          periodSeconds: 3
+        volumeMounts:
+        - { name: src, mountPath: /app }
+      volumes:
+      - name: src
+        configMap: { name: keyed-ollama-src }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: keyed-ollama, namespace: providers }
+spec:
+  selector: { app: keyed-ollama }
+  ports:
+  - { name: http, port: 8080, targetPort: 8080 }

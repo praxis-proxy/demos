@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# The gateway deployment. tools/redeploy.sh seds IMAGE_NAME:TAG and CHECKSUM
+# into this file before applying it, so the pod template carries the exact
+# image and config pair (one rollout per change).
+apiVersion: v1
+kind: Namespace
+metadata: { name: ppe }
+---
+# Reviewer identity of the gateway pod: the PPE identity/kubernetes-token-review
+# (and kubernetes-sar) resolver presents this SA's projected token
+# (/var/run/secrets/kubernetes.io/serviceaccount/token) to the API server.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: ppe-reviewer, namespace: ppe }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: ppe-reviewer-auth-delegator }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:auth-delegator }
+subjects:
+- { kind: ServiceAccount, name: ppe-reviewer, namespace: ppe }
+---
+# ConfigMaps ppegw-host-config (config.yaml) and ppegw-policy (policy documents)
+# and the Secret provider-credentials (files llama_default, llama_premium) are
+# created by tools/redeploy.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ppegw
+  namespace: ppe
+  labels: { app: ppegw }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ppegw }
+  template:
+    metadata:
+      labels: { app: ppegw }
+      annotations:
+        demo/config-checksum: "CHECKSUM"
+    spec:
+      serviceAccountName: ppe-reviewer
+      containers:
+      - name: praxis
+        image: localhost/IMAGE_NAME:TAG
+        imagePullPolicy: Never
+        args: ["-c", "/etc/praxis/config.yaml"]
+        env:
+        - { name: RUST_LOG, value: "info,praxis_policy=debug,praxis_policy_builtins=debug" }
+        # Trust the kind cluster CA for the TokenReview call to
+        # https://kubernetes.default.svc (public roots are NOT trusted in this
+        # process; every other callout in the demo is plain http).
+        - { name: SSL_CERT_FILE, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
+        ports:
+        - { containerPort: 8080, name: http }
+        - { containerPort: 9902, name: metrics }
+        readinessProbe:
+          tcpSocket: { port: 8080 }
+          periodSeconds: 3
+        volumeMounts:
+        - { name: config, mountPath: /etc/praxis/config.yaml, subPath: config.yaml }
+        - { name: policy, mountPath: /etc/praxis/policy, readOnly: true }
+        # `file` secrets provider base_dir: each Secret key is a file under
+        # /run/secrets/ppe (llama_default, llama_premium).
+        - { name: provider-credentials, mountPath: /run/secrets/ppe, readOnly: true }
+      volumes:
+      - name: config
+        configMap: { name: ppegw-host-config }
+      - name: policy
+        configMap: { name: ppegw-policy }
+      - name: provider-credentials
+        secret: { secretName: provider-credentials }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ppegw, namespace: ppe }
+spec:
+  selector: { app: ppegw }
+  ports:
+  - { name: http, port: 8080, targetPort: 8080 }
+  - { name: metrics, port: 9902, targetPort: 9902 }

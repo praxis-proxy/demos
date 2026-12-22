@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+apiVersion: v1
+kind: Namespace
+metadata: { name: toolbox }
+---
+# Long-lived curl pod: in-cluster requests via kubectl exec (fast, no pod
+# spin-up per call).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: toolbox, namespace: toolbox }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: toolbox }
+  template:
+    metadata:
+      labels: { app: toolbox }
+    spec:
+      containers:
+      - name: curl
+        image: docker.io/curlimages/curl:8.10.1
+        command: ["sleep", "infinity"]

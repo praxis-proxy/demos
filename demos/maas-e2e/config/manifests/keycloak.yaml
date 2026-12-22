@@ -1,0 +1,473 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# Keycloak 26.6 in dev mode (--import-realm), one namespace + realm ConfigMap
+# + deployment + service. KC_HOSTNAME is pinned so `iss`, the discovery
+# document and the JWKS URL are identical however Keycloak is reached.
+apiVersion: v1
+kind: Namespace
+metadata: { name: keycloak }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  namespace: keycloak
+data:
+  # Users mirror services/api-keys.json (the mock MaaS API is authoritative):
+  # alice,bob gold; carol,dan silver; eve,frank free. Realm `maas` is the real
+  # issuer (client maas-client: azp=maas-client, aud=maas-api); other-client
+  # has NO audience mapper (wrong aud + wrong azp); short-client mints tokens
+  # that live 5 s (expired); realm `maas-other` is a different issuer with its
+  # own keys (wrong issuer / unknown kid) — the JWT leg's negative fixtures.
+  maas-realm.json: |
+    {
+      "realm": "maas",
+      "enabled": true,
+      "sslRequired": "none",
+      "accessTokenLifespan": 600,
+      "groups": [
+        {
+          "name": "maas-gold"
+        },
+        {
+          "name": "maas-silver"
+        },
+        {
+          "name": "maas-free"
+        }
+      ],
+      "clients": [
+        {
+          "clientId": "maas-client",
+          "name": "maas-client",
+          "enabled": true,
+          "publicClient": false,
+          "secret": "maas-client-secret",
+          "clientAuthenticatorType": "client-secret",
+          "serviceAccountsEnabled": true,
+          "directAccessGrantsEnabled": true,
+          "standardFlowEnabled": false,
+          "protocol": "openid-connect",
+          "protocolMappers": [
+            {
+              "name": "maas-api-audience",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "consentRequired": false,
+              "config": {
+                "included.custom.audience": "maas-api",
+                "id.token.claim": "false",
+                "access.token.claim": "true"
+              }
+            },
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "consentRequired": false,
+              "config": {
+                "claim.name": "groups",
+                "full.path": "false",
+                "id.token.claim": "false",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "false"
+              }
+            }
+          ]
+        },
+        {
+          "clientId": "other-client",
+          "name": "other-client",
+          "enabled": true,
+          "publicClient": false,
+          "secret": "other-client-secret",
+          "clientAuthenticatorType": "client-secret",
+          "serviceAccountsEnabled": true,
+          "directAccessGrantsEnabled": true,
+          "standardFlowEnabled": false,
+          "protocol": "openid-connect",
+          "protocolMappers": [
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "consentRequired": false,
+              "config": {
+                "claim.name": "groups",
+                "full.path": "false",
+                "id.token.claim": "false",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "false"
+              }
+            }
+          ]
+        },
+        {
+          "clientId": "short-client",
+          "name": "short-client",
+          "enabled": true,
+          "publicClient": false,
+          "secret": "short-client-secret",
+          "clientAuthenticatorType": "client-secret",
+          "serviceAccountsEnabled": true,
+          "directAccessGrantsEnabled": true,
+          "standardFlowEnabled": false,
+          "protocol": "openid-connect",
+          "protocolMappers": [
+            {
+              "name": "maas-api-audience",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "consentRequired": false,
+              "config": {
+                "included.custom.audience": "maas-api",
+                "id.token.claim": "false",
+                "access.token.claim": "true"
+              }
+            },
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "consentRequired": false,
+              "config": {
+                "claim.name": "groups",
+                "full.path": "false",
+                "id.token.claim": "false",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "false"
+              }
+            }
+          ],
+          "attributes": {
+            "access.token.lifespan": "5"
+          }
+        }
+      ],
+      "users": [
+        {
+          "username": "alice",
+          "enabled": true,
+          "email": "alice@example.com",
+          "emailVerified": true,
+          "firstName": "Alice",
+          "lastName": "Gold",
+          "groups": [
+            "/maas-gold"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "alice-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "bob",
+          "enabled": true,
+          "email": "bob@example.com",
+          "emailVerified": true,
+          "firstName": "Bob",
+          "lastName": "Gold",
+          "groups": [
+            "/maas-gold"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "bob-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "carol",
+          "enabled": true,
+          "email": "carol@example.com",
+          "emailVerified": true,
+          "firstName": "Carol",
+          "lastName": "Silver",
+          "groups": [
+            "/maas-silver"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "carol-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "dan",
+          "enabled": true,
+          "email": "dan@example.com",
+          "emailVerified": true,
+          "firstName": "Dan",
+          "lastName": "Silver",
+          "groups": [
+            "/maas-silver"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "dan-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "eve",
+          "enabled": true,
+          "email": "eve@example.com",
+          "emailVerified": true,
+          "firstName": "Eve",
+          "lastName": "Free",
+          "groups": [
+            "/maas-free"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "eve-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "frank",
+          "enabled": true,
+          "email": "frank@example.com",
+          "emailVerified": true,
+          "firstName": "Frank",
+          "lastName": "Free",
+          "groups": [
+            "/maas-free"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "frank-password",
+              "temporary": false
+            }
+          ]
+        }
+      ]
+    }
+  maas-other-realm.json: |
+    {
+      "realm": "maas-other",
+      "enabled": true,
+      "sslRequired": "none",
+      "accessTokenLifespan": 600,
+      "groups": [
+        {
+          "name": "maas-gold"
+        },
+        {
+          "name": "maas-silver"
+        },
+        {
+          "name": "maas-free"
+        }
+      ],
+      "clients": [
+        {
+          "clientId": "maas-client",
+          "name": "maas-client",
+          "enabled": true,
+          "publicClient": false,
+          "secret": "maas-client-secret",
+          "clientAuthenticatorType": "client-secret",
+          "serviceAccountsEnabled": true,
+          "directAccessGrantsEnabled": true,
+          "standardFlowEnabled": false,
+          "protocol": "openid-connect",
+          "protocolMappers": [
+            {
+              "name": "maas-api-audience",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "consentRequired": false,
+              "config": {
+                "included.custom.audience": "maas-api",
+                "id.token.claim": "false",
+                "access.token.claim": "true"
+              }
+            },
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "consentRequired": false,
+              "config": {
+                "claim.name": "groups",
+                "full.path": "false",
+                "id.token.claim": "false",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "false"
+              }
+            }
+          ]
+        }
+      ],
+      "users": [
+        {
+          "username": "alice",
+          "enabled": true,
+          "email": "alice@example.com",
+          "emailVerified": true,
+          "firstName": "Alice",
+          "lastName": "Gold",
+          "groups": [
+            "/maas-gold"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "alice-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "bob",
+          "enabled": true,
+          "email": "bob@example.com",
+          "emailVerified": true,
+          "firstName": "Bob",
+          "lastName": "Gold",
+          "groups": [
+            "/maas-gold"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "bob-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "carol",
+          "enabled": true,
+          "email": "carol@example.com",
+          "emailVerified": true,
+          "firstName": "Carol",
+          "lastName": "Silver",
+          "groups": [
+            "/maas-silver"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "carol-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "dan",
+          "enabled": true,
+          "email": "dan@example.com",
+          "emailVerified": true,
+          "firstName": "Dan",
+          "lastName": "Silver",
+          "groups": [
+            "/maas-silver"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "dan-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "eve",
+          "enabled": true,
+          "email": "eve@example.com",
+          "emailVerified": true,
+          "firstName": "Eve",
+          "lastName": "Free",
+          "groups": [
+            "/maas-free"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "eve-password",
+              "temporary": false
+            }
+          ]
+        },
+        {
+          "username": "frank",
+          "enabled": true,
+          "email": "frank@example.com",
+          "emailVerified": true,
+          "firstName": "Frank",
+          "lastName": "Free",
+          "groups": [
+            "/maas-free"
+          ],
+          "credentials": [
+            {
+              "type": "password",
+              "value": "frank-password",
+              "temporary": false
+            }
+          ]
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: keycloak
+  labels: { app: keycloak }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: keycloak }
+  template:
+    metadata:
+      labels: { app: keycloak }
+    spec:
+      containers:
+      - name: keycloak
+        image: quay.io/keycloak/keycloak:26.6
+        args: ["start-dev", "--import-realm"]
+        env:
+        - { name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin }
+        - { name: KC_BOOTSTRAP_ADMIN_PASSWORD, value: admin }
+        - { name: KC_HOSTNAME, value: "http://keycloak.keycloak.svc.cluster.local:8080" }
+        - { name: KC_HTTP_ENABLED, value: "true" }
+        - { name: KC_HEALTH_ENABLED, value: "true" }
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet: { path: /realms/maas/.well-known/openid-configuration, port: 8080 }
+          initialDelaySeconds: 20
+          periodSeconds: 5
+          failureThreshold: 30
+        resources:
+          requests: { cpu: 200m, memory: 768Mi }
+        volumeMounts:
+        - { name: realm, mountPath: /opt/keycloak/data/import }
+      volumes:
+      - name: realm
+        configMap: { name: keycloak-realm }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: keycloak, namespace: keycloak }
+spec:
+  selector: { app: keycloak }
+  ports:
+  - { name: http, port: 8080, targetPort: 8080 }

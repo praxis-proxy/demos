@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Praxis Contributors
+
+# The three demo MaaS Subscription CRs. Canonical set: services/subscriptions.json
+# (the mock's static fallback, mounted as its ConfigMap data) mirrors these
+# items for the rare case the Kubernetes API is unreachable.
+#
+# Tier numbers are the reference values the TokenRateLimitPolicy comparison in
+# docs/kuadrant.md keys on: gold SUBID1 10,000 tokens/min + 500,000 tokens/day;
+# silver SUBID2 1,000 tokens/min; free SUBID3 unlimited. Two API keys per tier
+# (independent per-user request counters, compound per-(subscription, user)
+# token counters). The key table itself lives in services/api-keys.json
+# (ConfigMap): gold alice/bob, silver carol/dan, free eve/frank, plus
+# `sk-oai-revoked` (the mock answers `valid: false`). The mock's select matches
+# a caller by username/groups against `spec.owner` and returns `credentials`
+# (declared secret names) for the caller narrowing.
+#
+# `spec.credentials` is PER-TIER — gold `[llama_premium]`, silver
+# `[llama_default]`, free `[]` — and that is what makes the entitlement select
+# the key on the credentialed route: the list feeds
+# `restrict: { allow_credentials: metadata.subscription.credentials }`, so gold
+# binds `llama_premium` and silver binds `llama_default` on the same route and
+# reference, while free (empty list) is refused there
+# (`credential.reference_not_allowed`, 403) and its keyless qwen2.5 path still
+# works. `spec.credentials` names the DECLARED secrets — the two mapping rows in
+# config/ppe.yaml share the one reference and pair it with those declared
+# names (the Secret's two keys; see provider-secret.md).
+#
+# STATUS NOTE: no `status:` blocks below. The CRD declares the status
+# subresource, so the API server IGNORES a `status:` block on apply — a
+# manifest carrying one would read as if it set the phase while actually being
+# a no-op. tools/up.sh creates these CRs create-if-absent (per document, from
+# this file) and patches `phase: Active` with `--subresource=status` ONLY on
+# creation: an operator's live withdrawal (phase Inactive) survives a rerun;
+# RESET_SUBSCRIPTIONS=1 tools/up.sh re-applies everything and re-Activates it
+# on purpose. The mock also defaults a missing `status.phase` to `Active`, so
+# the CRs are Active on any up.sh-built cluster.
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: Subscription
+metadata:
+  name: subid1
+  namespace: maas
+  labels:
+    maas-tier: gold
+spec:
+  id: SUBID1
+  owner:
+    groups:
+      - name: maas-gold
+    users: []
+  priority: 30
+  # The gold tier binds the PREMIUM key on the credentialed route; it holds no
+  # other credential.
+  credentials:
+    - llama_premium
+  modelRefs:
+    - name: mockmodel
+      namespace: providers
+      tokenRateLimits:
+        - { limit: 10000, window: 1m }
+        - { limit: 500000, window: 24h }
+    - name: llama3.2
+      namespace: providers
+      tokenRateLimits:
+        - { limit: 10000, window: 1m }
+        - { limit: 500000, window: 24h }
+    - name: qwen2.5
+      namespace: providers
+      tokenRateLimits:
+        - { limit: 10000, window: 1m }
+        - { limit: 500000, window: 24h }
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: Subscription
+metadata:
+  name: subid2
+  namespace: maas
+  labels:
+    maas-tier: silver
+spec:
+  id: SUBID2
+  owner:
+    groups:
+      - name: maas-silver
+    users: []
+  priority: 20
+  # The silver tier binds the DEFAULT key on the credentialed route (the
+  # headline flow; tools/rotate-secret.sh rotates it).
+  credentials:
+    - llama_default
+  modelRefs:
+    - name: mockmodel
+      namespace: providers
+      tokenRateLimits:
+        - { limit: 1000, window: 1m }
+    - name: llama3.2
+      namespace: providers
+      tokenRateLimits:
+        - { limit: 1000, window: 1m }
+    - name: qwen2.5
+      namespace: providers
+      tokenRateLimits:
+        - { limit: 1000, window: 1m }
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: Subscription
+metadata:
+  name: subid3
+  namespace: maas
+  labels:
+    maas-tier: free
+spec:
+  id: SUBID3
+  # The free tier also owns the demo ServiceAccount group: a Kubernetes SA
+  # identity selects SUBID3 through the mock's select.
+  owner:
+    groups:
+      - name: maas-free
+      - name: system:serviceaccounts:maas-demo
+    users: []
+  priority: 10
+  # No tokenRateLimits: the free tier is unlimited — no limit row exists for
+  # SUBID3 in either limiter (request or token), so it passes unmetered.
+  # EMPTY credentials: the free tier holds NO provider key — its select record
+  # narrows the credentialed route's reference to nothing, so eve is refused
+  # there with 403 credential.reference_not_allowed while her keyless qwen2.5
+  # path still works (the untouched route serves her). Kept as an explicit
+  # empty list (the mock treats an absent field identically; explicit reads
+  # better).
+  credentials: []
+  modelRefs:
+    - name: mockmodel
+      namespace: providers
+    - name: llama3.2
+      namespace: providers
+    - name: qwen2.5
+      namespace: providers
