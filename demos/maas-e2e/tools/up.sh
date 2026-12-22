@@ -69,8 +69,9 @@ if [ "${SKIP_PROVIDERS:-0}" != 1 ]; then
   echo "[up] ollama providers (model pulls run in the background; pods turn Ready when pulled)"
   NAME=a PMODEL="qwen2.5:0.5b" ALIAS="qwen2.5"  envsubst '${NAME} ${PMODEL} ${ALIAS}' < "$DEMO_DIR/config/manifests/provider.yaml.tmpl" | $K apply -f - >/dev/null
   NAME=b PMODEL="llama3.2:1b"  ALIAS="llama3.2" envsubst '${NAME} ${PMODEL} ${ALIAS}' < "$DEMO_DIR/config/manifests/provider.yaml.tmpl" | $K apply -f - >/dev/null
-  # Inert under kindnet (kind's default CNI enforces no NetworkPolicy);
-  # correct for any policy-capable CNI an adopter runs — see the file header.
+  # Enforced by kindnetd in the current kindest/node image (verified live —
+  # see the file header for the discriminator); the same shape applies on any
+  # policy-capable CNI an adopter runs.
   $K apply -f "$DEMO_DIR/config/manifests/network-policies.yaml" >/dev/null
 fi
 

@@ -8,7 +8,9 @@
 #
 # TARGET   gateway       the praxis-ai gateway (ppegw)  http://ppegw.ppe:8080
 #          backend       httpbin direct                http://httpbin.providers:8000
-#          ollama-a | ollama-b       the ollama pods   http://ollama-X.providers:11434 (keyless)
+#          ollama-a | ollama-b       the ollama pods   http://ollama-X.providers:11434 (keyless;
+#                        the shipped NetworkPolicies admit only the gateway/keyed-ollama pods,
+#                        so direct toolbox calls are blocked; the port-forward opt-in still works)
 #          keyed-ollama  keyed proxy in front of ollama-b http://keyed-ollama.providers:8080
 #                        (401 without a provider key; /debug/last, /debug/reset)
 #          mock-model    deterministic usage           http://mock-model.providers:8080

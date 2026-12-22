@@ -7,14 +7,17 @@
 # and ollama-a answers ONLY the gateway pods. The selectors match the
 # Deployments' own labels (app: keyed-ollama in providers; app: ppegw in ppe).
 #
-# HONEST LIMIT: kind's default CNI (kindnet) does NOT enforce
-# NetworkPolicies. These manifests are inert in this demo's cluster — applied,
-# never enforced — and the demo's boundary is unchanged: the proxy enforces
-# the routed path, the raw Services stay reachable in-cluster (and
-# FORWARD_PROVIDERS=1 still forwards them on request). They are correct for
-# any policy-capable CNI an adopter runs (Calico, Cilium, ...), where they
-# close the raw path — including the raw port-forwards and direct in-cluster
-# calls (tools/call.sh ollama-a / ollama-b) — exactly as intended.
+# VERIFIED ENFORCEMENT: kindnetd in the current kindest/node image (verified
+# against v1.37.0 / kindnetd v20260820-69b56db7) enforces these policies —
+# with them applied, a toolbox pod cannot reach either raw Service; with them
+# deleted, it can. The demo's cluster therefore enforces the production shape
+# as written: ollama-b answers only the keyed proxy, ollama-a only the gateway
+# pods, and direct in-cluster calls (tools/call.sh ollama-a / ollama-b) from
+# any other pod are blocked. The localhost FORWARD_PROVIDERS=1 port-forwards
+# still work (kubectl port-forward traffic enters from the node, which these
+# ingress policies do not cover). On any policy-capable CNI an adopter runs
+# (Calico, Cilium, ...), the same shape closes the raw path exactly as
+# intended.
 ---
 # ollama-b (llama3.2 — the credentialed route's upstream): ingress only from
 # the keyed-ollama pods. Nothing else may reach raw inference on it.
