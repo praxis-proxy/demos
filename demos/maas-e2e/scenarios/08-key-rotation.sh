@@ -17,7 +17,10 @@
 set -uo pipefail
 source "$(dirname "$0")/_lib.sh"
 
-STATE="$WORK/key-rotation.state.json"
+# Bound to THIS cluster (a second Kind cluster from the same checkout keeps
+# its own record; one checkout-wide file would misread the other cluster's
+# temporary key as a competing rotation and discard it).
+STATE="$WORK/key-rotation.state.$CLUSTER.json"
 RESTORE_LOG="$WORK/key-rotation-restore.log"
 
 # A leftover $STATE means a prior run died between its forward write and its
@@ -34,8 +37,9 @@ if [ -f "$STATE" ]; then
     finish
   fi
   if [ "$cur" = "$rot" ]; then
-    # Still the interrupted run's own rotated value: safe to restore.
-    KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$base" >"$RESTORE_LOG" 2>&1
+    # Still the interrupted run's own rotated value: safe to restore —
+    # atomically, expected=$rot, so the read-to-write window is closed too.
+    KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$base" "$rot" >"$RESTORE_LOG" 2>&1
     rc=$?
     if [ "$rc" = 0 ]; then
       rm -f "$STATE"
@@ -71,12 +75,25 @@ step "Rotate llama_default (kubelet projection up to ~200 s; no pod restart)"
 new_val="sk-mock-llama-default-rotated-$(date +%s)"
 # Durable record BEFORE the forward write: an interrupted run must leave the
 # baseline recoverable, because from that point the Secret may hold the
-# interrupted run's rotated value.
-jq -n --arg baseline "$pre_val" --arg rotated "$new_val" \
-  '{key: "llama_default", baseline: $baseline, rotated: $rotated}' > "$STATE"
-KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$new_val"
-rc=$?
-_check "the rotate script exited 0 (projected into the SAME pod)" 0 "$rc"
+# interrupted run's rotated value. The rotation REFUSES to start unless the
+# record committed — an unrecorded rotation would be unrecoverable.
+if ! jq -n --arg baseline "$pre_val" --arg rotated "$new_val" \
+  '{key: "llama_default", baseline: $baseline, rotated: $rotated}' > "$STATE" 2>/dev/null; then
+  _check "the recovery record committed before rotating" "committed" "write failed ($STATE)"
+  finish
+fi
+# Expected=$pre_val: an atomic test-and-replace — an operator rotation since
+# the baseline read makes the patch fail (Secret untouched), closing the
+# read-to-write window, and the stale record is discarded with a report.
+if ! KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$new_val" "$pre_val"; then
+  cur="$(provider_key llama_default)"
+  NOTE "llama_default no longer holds the baseline (now $(key_fp "${cur:-<unreadable>}"),"
+  NOTE "expected $(key_fp "$pre_val")); the Secret is left untouched — an overlapping rotation owns it"
+  rm -f "$STATE"
+  _check "the rotation applied to this scenario's own baseline" "applied" "refused"
+  finish
+fi
+_check "the rotate script exited 0 (projected into the SAME pod)" 0 "$?"
 
 step "The next bind carries the NEW value"
 seen=""
@@ -107,7 +124,10 @@ elif [ "$cur" != "$new_val" ]; then
   NOTE "expected $(key_fp "$new_val")); the Secret is left untouched — an overlapping rotation owns it"
   rm -f "$STATE"
 else
-  KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$pre_val" >"$RESTORE_LOG" 2>&1
+  # Atomically, expected=$new_val: only this run's own rotated value is
+  # replaced — the read above and this write cannot be split by a racing
+  # rotation (a mismatch fails the patch, Secret untouched, record kept).
+  KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$pre_val" "$new_val" >"$RESTORE_LOG" 2>&1
   rc=$?
   if [ "$rc" = 0 ]; then
     rm -f "$STATE"

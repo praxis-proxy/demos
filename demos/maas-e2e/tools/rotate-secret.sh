@@ -27,6 +27,10 @@ case "$KEY" in
   *) echo "KEY must be llama_default or llama_premium" >&2; exit 2;;
 esac
 VAL="${1:-$PREFIX-$(date +%s)}"
+# EXPECTED (optional): with it, the write is an atomic test-and-replace —
+# the Secret must still hold EXPECTED or the patch fails (422) leaving the
+# Secret untouched. Without it, the unconditional set (the staging path).
+EXPECTED="${2:-}"
 $K -n ppe rollout status deploy/ppegw --timeout=180s >/dev/null || { echo "gateway deployment is not stable" >&2; exit 2; }
 pick_pod() { $K -n ppe get pod -l app=ppegw -o json | jq -r '[.items[] | select(.metadata.deletionTimestamp == null)
   | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name] | if length == 1 then .[0] else empty end'; }
@@ -34,7 +38,11 @@ POD="$(pick_pod)"
 [ -n "$POD" ] || { echo "no single Ready, non-terminating ppegw pod" >&2; exit 2; }
 UID0="$($K -n ppe get pod "$POD" -o jsonpath='{.metadata.uid}')"
 echo "rotating $KEY; pod $POD started $($K -n ppe get pod "$POD" -o jsonpath='{.status.startTime}')"
-set_provider_secret_key "$KEY" "$VAL"
+if [ -n "$EXPECTED" ]; then
+  set_provider_secret_key "$KEY" "$VAL" "$EXPECTED" || { echo "the Secret no longer holds the expected value (an overlapping rotation owns it); nothing written" >&2; exit 3; }
+else
+  set_provider_secret_key "$KEY" "$VAL"
+fi
 CUR=""
 for i in $(seq 1 60); do
   [ "$($K -n ppe get pod "$POD" -o jsonpath='{.metadata.uid}.{.metadata.deletionTimestamp}' 2>/dev/null)" = "$UID0." ] \

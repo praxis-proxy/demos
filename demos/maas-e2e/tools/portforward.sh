@@ -43,11 +43,18 @@ fwd() { # name ns svc local remote
 fwd_opt() { # name ns svc local remote — probe the Service first
   # A component skipped at setup (SKIP_*) leaves no Service; forwarding it is
   # not requested, so skip (never fail) — a fatal failure there would kill the
-  # whole start and take every remaining forward down with it.
-  if $K -n "$2" get svc "$3" >/dev/null 2>&1; then
-    fwd "$1" "$2" "$3" "$4" "$5"
+  # whole start and take every remaining forward down with it. Skip ONLY a
+  # confirmed-absent Service: a lookup that ERRORS is not absence, and is
+  # propagated (never misreported as a skip).
+  if out="$($K -n "$2" get svc "$3" --ignore-not-found -o name 2>/dev/null)"; then
+    if [ -n "$out" ]; then
+      fwd "$1" "$2" "$3" "$4" "$5"
+    else
+      echo "$1: no svc/$3 in $2 — skipped (component not deployed; SKIP_GATEWAY/SKIP_KEYCLOAK/SKIP_PROVIDERS=1?)"
+    fi
   else
-    echo "$1: no svc/$3 in $2 — skipped (component not deployed; SKIP_GATEWAY/SKIP_KEYCLOAK/SKIP_PROVIDERS=1?)"
+    echo "$1: service lookup failed for svc/$3 in $2 — not skipped, propagated" >&2
+    return 1
   fi
 }
 case "${1:-status}" in

@@ -57,9 +57,15 @@ _check "the TAGGED spelling llama3.2:1b -> 200 on the same credentialed route" 2
 _check "its bind carries the same llama_premium key (the :tag is spelling, not identity)" "$fprem" "$fpg"
 
 step "The proxy genuinely enforces: a wrong key direct on the proxy -> 401"
-wcode="$(QUIET=1 "$DEMO_DIR/tools/call.sh" keyed-ollama --method POST --path /v1/chat/completions \
-  -- -H 'x-api-key: sk-bogus-key-000000000000000000000' -H 'Content-Type: application/json' \
-  -d '{"model":"llama3.2","messages":[{"role":"user","content":"hi"}],"max_tokens":16}' 2>/dev/null | tail -1 || true)"
+# Direct on the SANCTIONED path: the localhost port-forward (node-originated,
+# exempt from the ingress policy). The toolbox is correctly BLOCKED by
+# keyed-ollama-gateway-only — PPE is the sole pod-network path to the proxy —
+# so the enforcement probe rides the same forward the debug reads use.
+keyed_dbg >/dev/null 2>&1 || true
+wcode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
+  -X POST "http://localhost:$KEYED_PF_PORT/v1/chat/completions" \
+  -H 'x-api-key: sk-bogus-key-000000000000000000000' -H 'Content-Type: application/json' \
+  -d '{"model":"llama3.2","messages":[{"role":"user","content":"hi"}],"max_tokens":16}')"
 _check "wrong key direct -> 401 (the enforcement is real)" 401 "$wcode"
 
 step "The free tier is REFUSED on the credentialed route (narrowing leaves nothing)"

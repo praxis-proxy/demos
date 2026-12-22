@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Praxis Contributors
 
-# Ingress isolation for the raw provider Services — the production shape of
-# the demo's stated boundary: the gateway enforces the routed path, so
-# ollama-b answers ONLY the keyed proxy (its credential check is the gate)
-# and ollama-a answers ONLY the gateway pods. The selectors match the
-# Deployments' own labels (app: keyed-ollama in providers; app: ppegw in ppe).
+# Ingress isolation for the provider path — the production shape of the
+# demo's stated boundary: the gateway enforces the routed path, so
+# ollama-b answers ONLY the keyed proxy and ollama-a ONLY the gateway
+# pods, and the keyed proxy itself answers ONLY the gateway (PPE remains
+# the sole path to credentialed inference; the proxy is a mock that
+# attests the bind, never the authorization plane). The selectors match
+# the Deployments' own labels (app: keyed-ollama / app: ppegw in ppe).
 #
 # VERIFIED ENFORCEMENT: kindnetd in the current kindest/node image (verified
 # against v1.37.0 / kindnetd v20260820-69b56db7) enforces these policies —
@@ -18,6 +20,28 @@
 # ingress policies do not cover). On any policy-capable CNI an adopter runs
 # (Calico, Cilium, ...), the same shape closes the raw path exactly as
 # intended.
+---
+# keyed-ollama (the credentialed route's enforcing proxy): ingress only
+# from the gateway pods. With this, PPE is the sole network path to
+# credentialed llama3.2 inference — a pod that reaches the proxy directly
+# cannot exist.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keyed-ollama-gateway-only
+  namespace: providers
+spec:
+  podSelector:
+    matchLabels: { app: keyed-ollama }
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: ppe }
+      podSelector:
+        matchLabels: { app: ppegw }
+    ports:
+    - { protocol: TCP, port: 8080 }
 ---
 # ollama-b (llama3.2 — the credentialed route's upstream): ingress only from
 # the keyed-ollama pods. Nothing else may reach raw inference on it.

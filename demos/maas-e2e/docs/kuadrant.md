@@ -104,8 +104,11 @@ spec:
       # oidc-identities — validate JWTs against the external IdP FIRST
       # (priority 1, before TokenReview, per the patch's own ordering
       # warning below). Keycloak access tokens succeed here; cluster tokens
-      # fail the issuer check and fall through to openshift-identities —
-      # the fall-through PPE cannot express.
+      # fail verification — Authorino 0.28.1 with `issuerUrl` fetches the
+      # IdP's keys and checks signatures, and does not check the JWT `iss`
+      # claim by default, so a cluster token fails because its signing key
+      # differs, not an issuer check — and falls through to
+      # openshift-identities, the fall-through PPE cannot express.
       oidc-identities:
         when:
           - predicate: '!request.headers.authorization.startsWith("Bearer sk-oai-") && request.headers.authorization.matches("^Bearer [^.]+\\.[^.]+\\.[^.]+$")'
@@ -316,8 +319,10 @@ its root cause:
   real-world way (`Authorization: Bearer eyJ…`, no custom header) on a route
   that also accepts cluster tokens: **Kuadrant 200** (Authorino tries
   `oidc-identities` at priority 1 and the Keycloak token validates there —
-  the fall-through is the path cluster tokens take, failing the OIDC issuer
-  check and reaching `openshift-identities` at priority 2) vs **PPE 401**
+  the fall-through is the path cluster tokens take: Authorino 0.28.1 with
+  `issuerUrl` does not check the JWT `iss` claim by default, so a cluster
+  token fails verification because its signing key differs, and reaches
+  `openshift-identities` at priority 2) vs **PPE 401**
   `auth.token_unauthenticated` (the selected branch's
   verdict is final; no condition can split the same-shape `Bearer eyJ…`
   populations). This is the composition gap scenario 09 probes on the PPE

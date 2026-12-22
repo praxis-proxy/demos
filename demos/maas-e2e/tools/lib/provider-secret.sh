@@ -10,8 +10,16 @@ PROVIDER_SECRET=provider-credentials
 PROVIDER_KEY_DEFAULTS=("llama_default=sk-mock-llama-default-0001" "llama_premium=sk-mock-llama-premium-0001")
 
 # Set one key (create the Secret if absent), leaving every other key untouched.
-set_provider_secret_key() { # key value
+set_provider_secret_key() { # key value [expected] — with expected, an
+  # atomic test-and-replace: the JSON Patch's test op fails (HTTP 422,
+  # nonzero exit, Secret untouched) unless /data/<key> still holds the
+  # expected value, so a rotation racing this write cannot be clobbered.
   local b64; b64="$(printf '%s' "$2" | base64 | tr -d '\n')"
+  if [ $# -ge 3 ] && [ -n "$3" ]; then
+    local exp; exp="$(printf '%s' "$3" | base64 | tr -d '\n')"
+    $K -n ppe patch secret "$PROVIDER_SECRET" --type json -p "[{\"op\":\"test\",\"path\":\"/data/$1\",\"value\":\"$exp\"},{\"op\":\"replace\",\"path\":\"/data/$1\",\"value\":\"$b64\"}]" >/dev/null
+    return
+  fi
   if $K -n ppe get secret "$PROVIDER_SECRET" >/dev/null 2>&1; then
     $K -n ppe patch secret "$PROVIDER_SECRET" --type merge -p "{\"data\":{\"$1\":\"$b64\"}}" >/dev/null
   else

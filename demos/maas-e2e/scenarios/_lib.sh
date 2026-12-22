@@ -49,9 +49,30 @@ reset_maas_counters() { QUIET=1 "$DEMO_DIR/tools/call.sh" maas-api --path /debug
 validate_hits() { echojson maas-api --path /debug/calls | jqr '.counts["/internal/v1/api-keys/validate"] // 0'; }
 reset_mm_debug() { QUIET=1 "$DEMO_DIR/tools/call.sh" mock-model --path /debug/reset --method POST >/dev/null 2>&1 || true; }
 mm_last() { echojson mock-model --path /debug/last | jqr '.requests[-1]'; }
-reset_keyed_debug() { QUIET=1 "$DEMO_DIR/tools/call.sh" keyed-ollama --path /debug/reset --method POST >/dev/null 2>&1 || true; }
-keyed_last() { echojson keyed-ollama --path /debug/last | jqr '.requests[-1]'; }
-keyed_count() { echojson keyed-ollama --path /debug/last | jqr '.requests | length'; }
+reset_keyed_debug() { # via the port-forward (the toolbox path is blocked by the proxy's ingress policy)
+  keyed_dbg >/dev/null 2>&1 || true  # ensure the forward is up first
+  curl -s --max-time 2 -X POST "http://localhost:$KEYED_PF_PORT/debug/reset" >/dev/null 2>&1 || true; }
+# The keyed proxy's /debug endpoints, read the sanctioned way: through the
+# localhost port-forward (kubectl port-forward traffic enters from the node,
+# which the ingress policies do not govern). The toolbox path is correctly
+# BLOCKED by keyed-ollama-gateway-only — PPE is the sole pod-network path to
+# the proxy — so pod-network readers must not be used here.
+KEYED_PF_PORT=18088
+keyed_dbg() { # /debug/last body; lazily reuses or starts the forward
+  if ! curl -s --max-time 2 "http://localhost:$KEYED_PF_PORT/debug/last" >/dev/null 2>&1; then
+    mkdir -p "$WORK"
+    $K -n providers port-forward svc/keyed-ollama "$KEYED_PF_PORT:8080" >"$WORK/keyed-pf.log" 2>&1 &
+    echo $! > "$WORK/keyed-pf.pid"; disown 2>/dev/null || true
+    for i in $(seq 1 30); do
+      curl -s --max-time 2 "http://localhost:$KEYED_PF_PORT/debug/last" >/dev/null 2>&1 && break
+      kill -0 "$(cat "$WORK/keyed-pf.pid" 2>/dev/null)" 2>/dev/null || break
+      sleep 0.2
+    done
+  fi
+  curl -s --max-time 5 "http://localhost:$KEYED_PF_PORT/debug/last"
+}
+keyed_last() { keyed_dbg | jqr '.requests[-1]'; }
+keyed_count() { keyed_dbg | jqr '.requests | length'; }
 
 # a provider key's 10-char fingerprint (what /debug/last reports)
 key_fp() { printf '%s' "$1" | shasum -a 256 | cut -c1-10; }

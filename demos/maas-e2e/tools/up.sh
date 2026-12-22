@@ -67,12 +67,16 @@ sed "s#CHECKSUM#$(shasum "$DEMO_DIR/services/keyed_ollama.py" | cut -c1-12)#" "$
 if [ "${SKIP_KEYCLOAK:-0}" != 1 ]; then echo "[up] keycloak"; $K apply -f "$DEMO_DIR/config/manifests/keycloak.yaml" >/dev/null; fi
 if [ "${SKIP_PROVIDERS:-0}" != 1 ]; then
   echo "[up] ollama providers (model pulls run in the background; pods turn Ready when pulled)"
+  # The isolation applies BEFORE the workloads it governs: a NetworkPolicy
+  # with label selectors is valid with no matching pods, so installing it
+  # first means the providers never run unisolated — not even in the
+  # window between their creation and a later policy apply.
+  # Enforced by kindnetd in the current kindest/node image (verified live —
+  # see the file header for the discriminator); the same shape applies on
+  # any policy-capable CNI an adopter runs.
+  $K apply -f "$DEMO_DIR/config/manifests/network-policies.yaml" >/dev/null
   NAME=a PMODEL="qwen2.5:0.5b" ALIAS="qwen2.5"  envsubst '${NAME} ${PMODEL} ${ALIAS}' < "$DEMO_DIR/config/manifests/provider.yaml.tmpl" | $K apply -f - >/dev/null
   NAME=b PMODEL="llama3.2:1b"  ALIAS="llama3.2" envsubst '${NAME} ${PMODEL} ${ALIAS}' < "$DEMO_DIR/config/manifests/provider.yaml.tmpl" | $K apply -f - >/dev/null
-  # Enforced by kindnetd in the current kindest/node image (verified live —
-  # see the file header for the discriminator); the same shape applies on any
-  # policy-capable CNI an adopter runs.
-  $K apply -f "$DEMO_DIR/config/manifests/network-policies.yaml" >/dev/null
 fi
 
 for d in "toolbox deploy/toolbox" "providers deploy/httpbin" "providers deploy/mock-model" "providers deploy/keyed-ollama" "maas deploy/mock-maas"; do
