@@ -7,8 +7,54 @@
 # carries the new value — the pod start time is unchanged. The keyed proxy
 # accepts the previous value for a grace period, so the evidence is the
 # fingerprint, not the verdict. Slow by design (~3-4 min).
+# The restore is OWNERSHIP-AWARE: the baseline is durably recorded (work/)
+# BEFORE the forward write, so a run interrupted after that write can be
+# recovered on the next start, and the canonical value is written back ONLY
+# while the Secret still holds this scenario's own rotated value — a
+# concurrent operator rotation is never clobbered. A restore whose outcome
+# cannot be confirmed reports exactly that and asserts nothing about which
+# value the Secret holds.
 set -uo pipefail
 source "$(dirname "$0")/_lib.sh"
+
+STATE="$WORK/key-rotation.state.json"
+RESTORE_LOG="$WORK/key-rotation-restore.log"
+
+# A leftover $STATE means a prior run died between its forward write and its
+# confirmed restore. The recorded baseline is authoritative — the Secret alone
+# can no longer be trusted to hold the canonical value.
+if [ -f "$STATE" ]; then
+  step "Recover an interrupted prior run"
+  base="$(jq -r '.baseline // empty' "$STATE" 2>/dev/null)"
+  rot="$(jq -r '.rotated // empty' "$STATE" 2>/dev/null)"
+  cur="$(provider_key llama_default)"
+  if [ -z "$base" ] || [ -z "$rot" ] || [ -z "$cur" ]; then
+    _check "the recovery record matches a readable Secret" "readable" "unreadable or corrupt (record kept)"
+    NOTE "the record stays in $STATE; re-run the scenario when the cluster is up (it recovers)"
+    finish
+  fi
+  if [ "$cur" = "$rot" ]; then
+    # Still the interrupted run's own rotated value: safe to restore.
+    KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$base" >"$RESTORE_LOG" 2>&1
+    rc=$?
+    if [ "$rc" = 0 ]; then
+      rm -f "$STATE"
+      NOTE "an interrupted prior run left its rotation in place; restored the recorded baseline"
+      NOTE "(the projection lands in the background; the next binds pick it up)"
+    else
+      sed 's/^/  /' "$RESTORE_LOG" >&2
+      _check "recovery of the interrupted run is confirmed" "confirmed" "unconfirmed (rotate-secret.sh exit $rc)"
+      NOTE "restoration or projection could not be confirmed; which value the Secret holds is not asserted"
+      NOTE "the record stays in $STATE — re-run the scenario (it recovers) or restore manually"
+      finish
+    fi
+  else
+    NOTE "an interrupted prior run left $STATE, but the Secret does not match that run's"
+    NOTE "recorded rotation (llama_default now $(key_fp "$cur"); recorded $(key_fp "$rot"));"
+    NOTE "the Secret is left untouched — an overlapping rotation owns the value"
+    rm -f "$STATE"
+  fi
+fi
 
 step "Baseline: carol's llama3.2 bind carries the current llama_default value"
 pre_val="$(provider_key llama_default)"
@@ -23,6 +69,11 @@ _check "the baseline fingerprint is the current llama_default value" "$fp_pre" "
 
 step "Rotate llama_default (kubelet projection up to ~200 s; no pod restart)"
 new_val="sk-mock-llama-default-rotated-$(date +%s)"
+# Durable record BEFORE the forward write: an interrupted run must leave the
+# baseline recoverable, because from that point the Secret may hold the
+# interrupted run's rotated value.
+jq -n --arg baseline "$pre_val" --arg rotated "$new_val" \
+  '{key: "llama_default", baseline: $baseline, rotated: $rotated}' > "$STATE"
 KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$new_val"
 rc=$?
 _check "the rotate script exited 0 (projected into the SAME pod)" 0 "$rc"
@@ -42,14 +93,31 @@ _check "the new fingerprint reached the bind (the file provider re-read the Secr
 _check "no pod restart (start time unchanged)" "$before" "$after"
 
 step "Restore the canonical value"
-# Restoration is a checked outcome, not a footnote: if it fails to commit, the
-# rotated value stays live (and the next run reads it as its baseline).
-if KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$pre_val" >/dev/null 2>&1; then
-  NOTE "restored llama_default to $pre_val (the projection lands in the background; the next binds pick it up)"
+# Ownership-aware: restore ONLY while the Secret still holds this scenario's
+# own rotated value. An unconfirmed restore (the patch may land while the
+# projection check fails) reports exactly that and asserts nothing about
+# which value remains; the record stays for the next run's recovery.
+cur="$(provider_key llama_default)"
+if [ -z "$cur" ]; then
+  _check "llama_default is readable at restore time" "readable" "unreadable"
+  NOTE "restoration or projection could not be confirmed; which value the Secret holds is not asserted"
+  NOTE "the record stays in $STATE — re-run the scenario (it recovers) or restore manually"
+elif [ "$cur" != "$new_val" ]; then
+  NOTE "llama_default no longer holds this run's rotated value (now $(key_fp "$cur"),"
+  NOTE "expected $(key_fp "$new_val")); the Secret is left untouched — an overlapping rotation owns it"
+  rm -f "$STATE"
 else
+  KEY=llama_default "$DEMO_DIR/tools/rotate-secret.sh" "$pre_val" >"$RESTORE_LOG" 2>&1
   rc=$?
-  _check "the canonical llama_default is restored (rotate-secret.sh)" 0 "$rc"
-  NOTE "the cluster keeps the ROTATED llama_default; re-run the restoration before the next run"
+  if [ "$rc" = 0 ]; then
+    rm -f "$STATE"
+    NOTE "restored llama_default to $pre_val (the projection lands in the background; the next binds pick it up)"
+  else
+    sed 's/^/  /' "$RESTORE_LOG" >&2
+    _check "the canonical llama_default's restoration or projection is confirmed" "confirmed" "unconfirmed (rotate-secret.sh exit $rc)"
+    NOTE "restoration or projection could not be confirmed; which value the Secret holds is not asserted"
+    NOTE "the record stays in $STATE — re-run the scenario (it recovers) or restore manually"
+  fi
 fi
 
 finish

@@ -11,11 +11,15 @@
 #   SKIP_KEYCLOAK=1 tools/up.sh    no Keycloak (the OIDC scenario needs it)
 #   SKIP_GATEWAY=1 tools/up.sh     no gateway build/deploy (cluster + mocks only)
 #   POLICY_FILE=... HOST_CONFIG_FILE=... tools/up.sh   deploy a specific config pair
-# Re-running is safe: every step is `kubectl apply` / skip-if-present.
+#   RESET_SUBSCRIPTIONS=1 tools/up.sh   re-apply the subscription fixtures and patch
+#                                       them Active (the clean demo state)
+# Re-running is safe: every step is `kubectl apply` / skip-if-present, and
+# existing Subscription CRs are left untouched — an operator's live withdrawal
+# (phase Inactive) survives a rerun; RESET_SUBSCRIPTIONS=1 undoes it on purpose.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/lib/env.sh"
 command -v podman >/dev/null && podman machine list --format '{{.Running}}' 2>/dev/null | grep -q true || { echo "podman machine is not running" >&2; exit 1; }
-for t in kind kubectl cargo jq envsubst perl git; do command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }; done
+for t in kind kubectl cargo jq envsubst perl git yq; do command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }; done
 
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then echo "[up] kind cluster $CLUSTER exists"
 else echo "[up] creating kind cluster $CLUSTER"; kind create cluster --name "$CLUSTER" --wait 180s; fi
@@ -31,8 +35,21 @@ for ns in maas providers ppe maas-demo; do $K get ns "$ns" >/dev/null 2>&1 || $K
 $K apply -f "$DEMO_DIR/config/manifests/serviceaccounts-rbac.yaml" >/dev/null
 $K apply -f "$DEMO_DIR/config/manifests/subscription-crd.yaml" >/dev/null
 $K wait --for=condition=Established crd/subscriptions.maas.opendatahub.io --timeout=60s >/dev/null
-$K apply -f "$DEMO_DIR/config/manifests/subscriptions.yaml" >/dev/null
+# Subscription fixtures are CREATE-IF-ABSENT: a rerun must never undo an
+# operator's live state. A withdrawal is an existing CR whose phase was
+# patched Inactive, so neither the fixture apply nor the Active patch may
+# touch an existing CR — a failed read of the existing set aborts setup
+# rather than letting the fixtures back over it. RESET_SUBSCRIPTIONS=1
+# re-applies every fixture and patches Active: the explicit opt-in for
+# operators who want the clean demo state.
+existing=" $($K -n maas get subscriptions.maas.opendatahub.io -o jsonpath='{.items[*].metadata.name}') "
+if [ "${RESET_SUBSCRIPTIONS:-0}" = 1 ]; then echo "[up] RESET_SUBSCRIPTIONS=1: re-applying the subscription fixtures and patching Active"; fi
 for s in $(jq -r '.items[].metadata.name' "$DEMO_DIR/services/subscriptions.json"); do
+  if [ "${RESET_SUBSCRIPTIONS:-0}" != 1 ] && [[ "$existing" == *" $s "* ]]; then
+    echo "[up] subscription $s exists; its live state (phase included) is left untouched — RESET_SUBSCRIPTIONS=1 to reset"
+    continue
+  fi
+  yq e "select(.metadata.name == \"$s\")" "$DEMO_DIR/config/manifests/subscriptions.yaml" | $K apply -f - >/dev/null
   $K -n maas patch subscriptions.maas.opendatahub.io "$s" --subresource=status --type=merge -p '{"status":{"phase":"Active"}}' >/dev/null
 done
 
@@ -52,6 +69,9 @@ if [ "${SKIP_PROVIDERS:-0}" != 1 ]; then
   echo "[up] ollama providers (model pulls run in the background; pods turn Ready when pulled)"
   NAME=a PMODEL="qwen2.5:0.5b" ALIAS="qwen2.5"  envsubst '${NAME} ${PMODEL} ${ALIAS}' < "$DEMO_DIR/config/manifests/provider.yaml.tmpl" | $K apply -f - >/dev/null
   NAME=b PMODEL="llama3.2:1b"  ALIAS="llama3.2" envsubst '${NAME} ${PMODEL} ${ALIAS}' < "$DEMO_DIR/config/manifests/provider.yaml.tmpl" | $K apply -f - >/dev/null
+  # Inert under kindnet (kind's default CNI enforces no NetworkPolicy);
+  # correct for any policy-capable CNI an adopter runs — see the file header.
+  $K apply -f "$DEMO_DIR/config/manifests/network-policies.yaml" >/dev/null
 fi
 
 for d in "toolbox deploy/toolbox" "providers deploy/httpbin" "providers deploy/mock-model" "providers deploy/keyed-ollama" "maas deploy/mock-maas"; do

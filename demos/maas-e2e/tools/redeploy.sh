@@ -52,6 +52,11 @@ if [ "${APPLY_MANIFESTS:-auto}" != 0 ] && [ -d "$MDIR" ]; then
     # SKIP_KEYCLOAK (passed through from up.sh) must hold here too: the sweep
     # must not re-apply the optional resources up.sh skipped.
     if [ "$(basename "$f")" = keycloak.yaml ] && [ "${SKIP_KEYCLOAK:-0}" = 1 ]; then continue; fi
+    # subscriptions.yaml is up.sh's create-if-absent business: re-applying the
+    # fixtures here would undo an operator's live state on an existing CR (a
+    # rerun must leave a withdrawn subscription alone; up.sh creates only what
+    # is missing, and RESET_SUBSCRIPTIONS=1 is the only thing that resets).
+    if [ "$(basename "$f")" = subscriptions.yaml ]; then continue; fi
     # Placeholder-bearing templates (CHECKSUM / IMAGE_NAME:TAG) are rendered
     # and applied by their owning steps — up.sh for the mocks and keyed
     # proxy, the deploy section below for the gateway. Applying the raw

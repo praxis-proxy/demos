@@ -10,20 +10,25 @@ POST /internal/v1/subscriptions/select  {"groups": [...], "username": "...", "re
     -> 200 {"name" (= spec.id, e.g. SUBID1), "crName", "namespace", "phase", "accessAllowed", "credentials" (declared secret
        names the subscription may use), "resolvedModel", "deletionTimestamp", "error", "message", "tokenRateLimits"}
 GET  /health
-GET  /debug/subscriptions               what the server currently sees (live CR list; 503 when the live read fails
-                                         and the fixture fallback is not opted in; static fixtures when it is)
+GET  /debug/subscriptions               what the server currently sees (the live CR list, or the static
+                                         fixture table in fixture-only mode; 503 when a live read fails —
+                                         the default mode never serves the fixtures)
 GET  /debug/calls                       per-endpoint call counters + the last 50 requests
 POST /debug/reset                       clear counters
 
 API keys come from a JSON file (default /etc/maas/api-keys.json, mounted from a ConfigMap).
-Subscriptions are read live from the Kubernetes API (maas.opendatahub.io Subscription CRs) with a short cache.
-FAIL-CLOSED POSTURE: when that live read fails, select answers 503 (the gateway's on_error: fail then denies) —
-an unavailable authority is not an affirmative grant, so a live withdrawal cannot be resurrected from the static
-fixture table. Serving the fixtures anyway is an explicit opt-in: MAAS_FIXTURE_FALLBACK=1 (off by default; the
-demo's manifests do not set it) answers from the static table in the same ConfigMap (subscriptions-fallback.json)
-and says so in /debug/subscriptions ("source": "static-fallback").
+Subscriptions come in TWO EXCLUSIVE MODES, never a hybrid:
+  - default (live): the mock reads the Kubernetes API (maas.opendatahub.io Subscription CRs) with a short
+    cache, and a failed read FAILS CLOSED — select answers 503 (the gateway's on_error: fail then denies):
+    an unavailable authority is not an affirmative grant, and a live withdrawal can never be resurrected
+    from the fixture table, because live mode never consults it.
+  - MAAS_FIXTURE_FALLBACK=1 (off by default; the demo's manifests do not set it): fixture-ONLY mode — the
+    static table in the same ConfigMap (subscriptions-fallback.json) is the entire authority and the
+    cluster is NEVER read.
+The deployment is therefore either live+fail-closed or fixture-only, and a Kubernetes API read failure can
+never turn one into the other. /debug/subscriptions says which ("source": "kubernetes-api" or "static").
 """
-import json, os, ssl, sys, threading, time, urllib.request
+import json, os, ssl, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEYS_FILE = os.environ.get("MAAS_KEYS_FILE", "/etc/maas/api-keys.json")
@@ -31,9 +36,10 @@ FALLBACK_FILE = os.environ.get("MAAS_SUBS_FALLBACK_FILE", "/etc/maas/subscriptio
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 CACHE_TTL = float(os.environ.get("MAAS_SUBS_TTL", "2"))
 CR_PATH = "/apis/maas.opendatahub.io/v1alpha1/namespaces/" + os.environ.get("MAAS_NAMESPACE", "maas") + "/subscriptions"
-# Explicit opt-in to serve the static fixture table when the Kubernetes API is
-# unreachable (a fixture-only demo sets it on the mock's Deployment). Off by
-# default: a live read failure then fails closed (503) instead.
+# Fixture-ONLY mode (a fixture-only demo sets it on the mock's Deployment):
+# MAAS_FIXTURE_FALLBACK=1 serves the static table and never reads the live
+# CRs. Off by default: the mock then reads live and fails closed (503) on a
+# read failure. The two modes never mix.
 FIXTURE_FALLBACK = os.environ.get("MAAS_FIXTURE_FALLBACK", "").lower() in ("1", "true", "yes")
 
 LOCK = threading.Lock()
@@ -43,7 +49,7 @@ _cache = {"at": 0.0, "subs": [], "source": "none"}
 
 
 class LiveReadError(RuntimeError):
-    """The live Subscription CR read failed and the fixture fallback is off."""
+    """The live Subscription CR read failed (live mode fails closed; the mock never serves fixtures)."""
 
 
 def log_call(path, body):
@@ -87,6 +93,14 @@ def normalize(cr):
 
 
 def subscriptions():
+    # Two exclusive modes, never a hybrid (see the module docstring). Default:
+    # live CRs, fail closed — a read failure raises LiveReadError (select then
+    # answers 503 and the gateway's on_error: fail denies), and the fixture
+    # table is never consulted. MAAS_FIXTURE_FALLBACK=1: fixture-ONLY — the
+    # mock never reads the cluster, so a Kubernetes API read failure can never
+    # resurrect a withdrawn grant as a successful response.
+    if FIXTURE_FALLBACK:
+        return [normalize(i) for i in load_json(FALLBACK_FILE)["items"]], "static"
     now = time.time()
     with LOCK:
         if now - _cache["at"] < CACHE_TTL:
@@ -95,27 +109,31 @@ def subscriptions():
         subs, source = live_subscriptions(), "kubernetes-api"
     except Exception as e:  # noqa: BLE001
         # Fail closed: an unreachable Kubernetes API must not resurrect a
-        # withdrawn entitlement from the fixture table (only the explicit
-        # MAAS_FIXTURE_FALLBACK opt-in may serve the fixtures).
-        if not FIXTURE_FALLBACK:
-            raise LiveReadError(f"subscription CR read failed: {e}") from e
-        print(f"subscription CR read failed ({e}); using static fallback", file=sys.stderr, flush=True)
-        subs, source = [normalize(i) for i in load_json(FALLBACK_FILE)["items"]], "static-fallback"
+        # withdrawn entitlement from the fixture table (the fixtures are a
+        # separate mode, not an outage fallback).
+        raise LiveReadError(f"subscription CR read failed: {e}") from e
     with LOCK:
         _cache.update(at=now, subs=subs, source=source)
     return subs, source
 
 
-def model_ref(sub, requested):
-    # A `:tag` spelling (`llama3.2:1b`) resolves to the base model's ref —
-    # strip the tag before the modelRefs comparison, mirroring how real MaaS
-    # modelRefs resolve deployments. Exact spellings still match first.
-    names = {requested, requested.rsplit(":", 1)[0]} if ":" in requested else {requested}
+def _find_ref(sub, names):
     for m in sub["modelRefs"]:
         name = m.get("name", "")
         if names & {name, f"{m.get('namespace', sub['namespace'])}/{name}"}:
             return m
     return None
+
+
+def model_ref(sub, requested):
+    # Exact match first, across ALL refs: a CR listing both `llama3.2` and
+    # `llama3.2:1b` must select the tagged ref for a tagged request. Only
+    # when no exact match exists does a `:tag` spelling fall back to the
+    # base name, mirroring how real MaaS modelRefs resolve deployments.
+    ref = _find_ref(sub, {requested})
+    if ref is None and ":" in requested:
+        ref = _find_ref(sub, {requested.rsplit(":", 1)[0]})
+    return ref
 
 
 def validate(body):

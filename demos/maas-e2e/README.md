@@ -57,6 +57,8 @@ Read it as three flows: **credentialed inference** (`llama3.2`: the publisher na
 
 First run ~25-40 min (the gateway build alone ≈ 9 min; ollama model pulls run in the background), then the acceptance suite ~20-30 min (several 60 s rate-limit windows must expire). `SKIP_ACCEPTANCE=1 ./run-demo.sh` stops after the smoke; `ACCEPTANCE_ONLY="01 06" ./run-demo.sh` runs a subset. The cluster stays up afterwards: `tools/portforward.sh start` gives Mac access (gateway at `localhost:18080`), `tools/down.sh` removes everything.
 
+Re-running `tools/up.sh` is safe: every step is idempotent, and Subscription CRs that already exist are left untouched — an operator's live withdrawal (a phase patched to `Inactive`) survives a rerun. `RESET_SUBSCRIPTIONS=1 tools/up.sh` re-applies the fixture CRs and patches them `Active` again for operators who want the clean demo state.
+
 Each scenario also runs standalone against the live environment:
 
 ```bash
@@ -103,8 +105,8 @@ Keycloak (realm `maas`, users `<name>`/`<name>-password`) mirrors the same tiers
 - **SSE streams never settle a token budget** — uncharged, bounded only by the enforced `max_tokens` cap and the request limiter. Upstream-worthy; scenario 07 asserts the gap.
 - **In-process counters reset on restart.** The honest persistence semantics; the Redis-backed shared counters are the adopter path for cross-replica persistence.
 - **Caller-controlled usage in the mock.** `mock-model` reads usage from the client-supplied `X-Mock-Usage-Total` header by design, so the token flows exercise the mechanism against a cooperating upstream, not enforceability against a hostile caller.
-- **The mock fails closed.** When the mock MaaS API cannot read the Kubernetes API, its subscription callout answers 503 and the gateway denies (`on_error: fail`) — the mock distinguishes an unavailable authority from an affirmative grant, and only an explicit `MAAS_FIXTURE_FALLBACK=1` (never set by the demo) opts into the static fixture table.
-- **The keyed proxy is not the provider network's boundary.** Its enforcement covers the routed path; the raw ollama Services are demo plumbing (kind's default CNI enforces no NetworkPolicy, so the cluster cannot isolate them — `FORWARD_PROVIDERS=1` forwards them on request), and a production deployment isolates the provider network.
+- **The mock fails closed; its fixture mode is exclusive.** When the mock MaaS API cannot read the Kubernetes API, its subscription callout answers 503 and the gateway denies (`on_error: fail`) — the mock distinguishes an unavailable authority from an affirmative grant. `MAAS_FIXTURE_FALLBACK=1` (never set by the demo) is a fixture-ONLY mode: the static table becomes the entire authority and the mock never reads the cluster. The deployment is either live+fail-closed or fixture-only — never a live/fixture hybrid that could answer a withdrawn grant from the fixtures during an outage.
+- **The keyed proxy is not the provider network's boundary — the shipped policies are inert here.** Its enforcement covers the routed path; `config/manifests/network-policies.yaml` ships the production shape of the rest: ollama-b's ingress restricted to the keyed-ollama pods, ollama-a's to the gateway pods. Kind's default CNI (kindnet) does not enforce NetworkPolicies, so the manifests are inert in this demo's cluster — the raw ollama Services remain reachable in-cluster (`FORWARD_PROVIDERS=1` still forwards them on request) and the demo's boundary is what the proxy enforces on the routed path. On any policy-capable CNI an adopter runs, the policies close the raw path (the port-forwards and direct calls included) exactly as written.
 - **Deliberately local-only.** The unauthenticated metrics listener (`0.0.0.0:9902` inside the gateway pod), the Keycloak realm's `admin`/`admin` console user, the `insecure_options` relaxations and the plain-HTTP mocks are demo conveniences — all reachable only inside the cluster or through the localhost port-forwards, never a public interface.
 - **The bare 500.** A request matching no candidate and no skip path gets an empty 500 from the load balancer (no cluster) — fail-closed by exhaustion, and the PPE gate still runs first (an unauthenticated probe gets its proper 401).
 
@@ -123,7 +125,7 @@ The configuration and environment were produced and reviewed by a multi-agent AI
 | `run-demo.sh` | Bring up, port-forwards, smoke, acceptance |
 | `config/ppe.yaml` | The PPE policy document — all three slices |
 | `config/praxis.yaml` | The praxis-ai gateway host config (the filter chain) |
-| `config/manifests/` | The cluster resources: Subscription CRD + CRs, RBAC, the deployments |
+| `config/manifests/` | The cluster resources: Subscription CRD + CRs, RBAC, the deployments, the provider-ingress NetworkPolicies |
 | `services/` | The mock MaaS API, mock-model, the keyed proxy, the fixture data |
 | `gateway/` | The Containerfile and the pinned revisions (`REV`, `PRAXIS_REV`) |
 | `tools/` | Bring-up, build, deploy, smoke, acceptance, call/token/rotate helpers |

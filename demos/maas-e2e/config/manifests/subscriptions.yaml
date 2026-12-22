@@ -29,9 +29,12 @@
 # STATUS NOTE: no `status:` blocks below. The CRD declares the status
 # subresource, so the API server IGNORES a `status:` block on apply — a
 # manifest carrying one would read as if it set the phase while actually being
-# a no-op. tools/up.sh applies this file, then patches `phase: Active` with
-# `--subresource=status`; the mock also defaults a missing `status.phase` to
-# `Active`, so the CRs are Active on any up.sh-built cluster.
+# a no-op. tools/up.sh creates these CRs create-if-absent (per document, from
+# this file) and patches `phase: Active` with `--subresource=status` ONLY on
+# creation: an operator's live withdrawal (phase Inactive) survives a rerun;
+# RESET_SUBSCRIPTIONS=1 tools/up.sh re-applies everything and re-Activates it
+# on purpose. The mock also defaults a missing `status.phase` to `Active`, so
+# the CRs are Active on any up.sh-built cluster.
 ---
 apiVersion: maas.opendatahub.io/v1alpha1
 kind: Subscription

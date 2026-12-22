@@ -4,10 +4,11 @@
 # The mock MaaS API deployment. tools/up.sh creates ConfigMaps `mock-maas-src`
 # (services/maas_api.py) and `mock-maas-data` (services/api-keys.json,
 # services/subscriptions.json as the fixture table) and seds the source
-# checksum into CHECKSUM. The subscription source is the live Subscription CRs
-# read from the Kubernetes API; when that read fails the mock answers 503
-# (fail closed — the gateway's on_error: fail denies). Serving the fixture
-# table instead is an explicit opt-in, NOT set by the demo:
+# checksum into CHECKSUM. The subscription source has TWO EXCLUSIVE MODES:
+# the default reads the live Subscription CRs from the Kubernetes API and
+# fails closed (a read failure -> 503; the gateway's on_error: fail denies);
+# MAAS_FIXTURE_FALLBACK=1 is fixture-ONLY — the static table is the entire
+# authority and the cluster is never read. NOT set by the demo:
 #   kubectl -n maas set env deploy/mock-maas MAAS_FIXTURE_FALLBACK=1
 apiVersion: v1
 kind: Namespace
@@ -57,9 +58,10 @@ spec:
         command: ["python3", "-u", "/app/maas_api.py"]
         env:
         - { name: MAAS_NAMESPACE, value: maas }
-        # MAAS_FIXTURE_FALLBACK=1 opts into serving the fixture table when the
-        # Kubernetes API is unreachable (default: fail closed — 503 — so a
-        # live withdrawal cannot be resurrected by the fixtures).
+        # MAAS_FIXTURE_FALLBACK=1 = fixture-ONLY mode: the mock serves the
+        # static table and never reads the live CRs. Default: live + fail
+        # closed on a read failure (503), so a live withdrawal can never be
+        # resurrected from the fixtures — the two modes never mix.
         # - { name: MAAS_FIXTURE_FALLBACK, value: "1" }
         ports:
         - { containerPort: 8080, name: http }

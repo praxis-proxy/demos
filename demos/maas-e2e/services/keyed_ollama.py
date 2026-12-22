@@ -61,20 +61,27 @@ def read_secret():
 
 
 def accepted_keys():
-    now = time.time()
     with LOCK:
-        if now - KEYS["at"] > 1.0:
+        if time.time() - KEYS["at"] > 1.0:
             try:
                 fresh = read_secret()
+                now = time.time()   # sampled AFTER the blocking read: the refresh clock starts here
                 for k, v in KEYS["current"].items():
                     if fresh.get(k) != v:
                         KEYS["previous"][k] = (v, now + GRACE)
                 KEYS["current"], KEYS["at"] = fresh, now
             except Exception as e:  # keep the last known keys; never fail open
                 print(f"secret read failed: {e}", flush=True)
-        # Staleness bound: a key-set older than MAX_STALE without a successful
-        # re-read fails closed, so a superseded key cannot outlive a lasting
-        # read failure (grace keys included).
+        # Staleness bound: sample the clock AFTER the lock wait and the
+        # blocking refresh — a request entering at cache age 299 s that spends
+        # 3 s in a failed read must fail the bound at 302 s, not pass it
+        # against an entry-time sample (lock contention extends the overrun
+        # further). The same sample governs previous-key expiry, so a grace
+        # key that lapses during the read stops being accepted too. A key-set
+        # older than MAX_STALE without a successful re-read fails closed, so
+        # a superseded key cannot outlive a lasting read failure (grace keys
+        # included).
+        now = time.time()
         if now - KEYS["at"] > MAX_STALE:
             raise StaleKeys(f"no successful Secret read for {int(now - KEYS['at'])}s (bound {int(MAX_STALE)}s); failing closed")
         vals = set(KEYS["current"].values())

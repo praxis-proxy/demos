@@ -11,6 +11,12 @@
 #                        Services bypass every gateway control; FORWARD_PROVIDERS=1 opts in
 #   keyed-ollama         http://localhost:18088   /debug/last (needs the provider key for anything else)
 #   gateway metrics      http://localhost:19902
+# OPTIONAL forwards (gateway + metrics, keycloak, and the FORWARD_PROVIDERS=1
+# ollama pair) are selected from deployed state: a component skipped at setup
+# (SKIP_GATEWAY=1 / SKIP_KEYCLOAK=1 / SKIP_PROVIDERS=1) has no Service, and
+# `start` probes each one's Service and SKIPS the absent ones instead of
+# failing, so the remaining forwards still come up. Forwards whose Service
+# exists — and the always-on mock forwards — stay fatal on failure.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/lib/env.sh"
 PD="$WORK/pf"; mkdir -p "$PD"
@@ -34,22 +40,33 @@ fwd() { # name ns svc local remote
   rm -f "$PD/$1.pid"
   return 1
 }
+fwd_opt() { # name ns svc local remote — probe the Service first
+  # A component skipped at setup (SKIP_*) leaves no Service; forwarding it is
+  # not requested, so skip (never fail) — a fatal failure there would kill the
+  # whole start and take every remaining forward down with it.
+  if $K -n "$2" get svc "$3" >/dev/null 2>&1; then
+    fwd "$1" "$2" "$3" "$4" "$5"
+  else
+    echo "$1: no svc/$3 in $2 — skipped (component not deployed; SKIP_GATEWAY/SKIP_KEYCLOAK/SKIP_PROVIDERS=1?)"
+  fi
+}
 case "${1:-status}" in
   start)
-    fwd gateway ppe ppegw 18080 8080
-    fwd keycloak keycloak keycloak 18082 8080
+    fwd_opt gateway ppe ppegw 18080 8080
+    fwd_opt keycloak keycloak keycloak 18082 8080
     fwd mock-maas maas mock-maas 18083 8080
     fwd mock-model providers mock-model 18085 8080
     # The raw ollama Services are demo plumbing, not part of the enforced
     # surface (kindnet enforces no NetworkPolicy, so the cluster cannot
-    # isolate them); FORWARD_PROVIDERS=1 forwards them explicitly.
+    # isolate them); FORWARD_PROVIDERS=1 forwards them explicitly (skipped
+    # again when SKIP_PROVIDERS=1 left them undeployed).
     if [ "${FORWARD_PROVIDERS:-0}" = 1 ]; then
-      fwd ollama-a providers ollama-a 18086 11434
-      fwd ollama-b providers ollama-b 18087 11434
+      fwd_opt ollama-a providers ollama-a 18086 11434
+      fwd_opt ollama-b providers ollama-b 18087 11434
     fi
     fwd keyed-ollama providers keyed-ollama 18088 8080
-    fwd metrics ppe ppegw 19902 9902 ;;
+    fwd_opt metrics ppe ppegw 19902 9902 ;;
   stop) for f in "$PD"/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; rm -f "$f"; done; echo stopped ;;
   status) for f in "$PD"/*.pid; do [ -f "$f" ] && echo "$(basename "$f" .pid): $(kill -0 "$(cat "$f")" 2>/dev/null && echo up || echo dead)"; done ;;
-  *) sed -n 2,12p "$0" ;;
+  *) sed -n 2,19p "$0" ;;
 esac
