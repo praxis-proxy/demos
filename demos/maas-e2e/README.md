@@ -49,6 +49,12 @@ flowchart LR
 
 Read it as three flows: **credentialed inference** (`llama3.2`: the publisher names the `llama_default` reference, the entitlement picks the tier's key, the PPE binds it, the proxy validates it, ollama-b answers); **keyless inference** (`qwen2.5` untouched by opt-out, `mockmodel` stripped-empty by opt-in); **management** (the skip paths → the httpbin echo; slice 1's identity projection — no provider key ever reaches httpbin).
 
+## Watch it run
+
+The following recording walks the demo end to end: the four-method credential precedence in action, the external-OIDC leg via the `X-Oidc-Token` convention, the entitlement selecting the provider key on real inference behind the keyed proxy, token and request rate limiting keyed on the Subscription tiers, and a key rotation landing on the next bind without a pod restart.
+
+https://github.com/user-attachments/assets/64973607-2085-49ff-9886-c50686a33f00
+
 ## Run it
 
 ```bash
