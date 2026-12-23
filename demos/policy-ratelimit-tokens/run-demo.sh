@@ -53,6 +53,8 @@ wait_port() {  # host port timeout
 # sum of the `usage.total_tokens` every admitted response reported, per agent and
 # model. That is exactly what the limiter charges, so the sum is the counter.
 MAX_PER_AGENT=90
+# The budget all agents share on `small` (token-policy.yaml).
+SHARED_SMALL=150
 declare -A LEDGER
 # Rate-limit headers seen on admitted (200) responses. A limiter speaks only when
 # it denies, so this must stay 0.
@@ -186,6 +188,25 @@ expect "agent-green's spend is its own (derived)" "${LEDGER["green|small"]}" 50
 expect "agent-blue's spend on large is its own (derived)" "${LEDGER["blue|large"]}" 60
 expect "agent-blue's small budget is untouched by large (derived)" "${LEDGER["blue|small"]}" 90
 expect "model served 2 small (green) and 2 large (blue)" "$(served_model small)/$(served_model large)" "2/2"
+
+step "#4 Shared model limit — together the agents spend the model's own budget"
+reset_served
+# The shared `small` counter holds agent-blue's 90 and agent-green's 50 so far (140 of
+# 150). One more admitted call fills it, while agent-green's own budget has room.
+chat green small 10
+expect "agent-green chat on small reporting 10 tokens" "$STATUS" 200
+budget green small
+chat green small 10
+expect "agent-green's next call on small → 429, though its own budget has room" "$STATUS" 429
+expect "denial code" "$(jq -r '.code' "$BODY")" ratelimit.exceeded
+expect "the model served nothing for the denied call" "$(served_model small)" 1
+limit="$(header X-RateLimit-Limit)"
+expect "X-RateLimit-Limit leads with the shared model budget" "${limit%%,*}" "$SHARED_SMALL"
+info "X-RateLimit-Limit: $limit (step 2's per-agent denial led with $MAX_PER_AGENT)"
+expect "agent-green's own spend is still under its budget (derived)" "${LEDGER["green|small"]}" 60
+chat green large 30
+expect "agent-green chat on large (another model, unaffected) → 200" "$STATUS" 200
+expect "model served 1 small and 1 large" "$(served_model small)/$(served_model large)" "1/1"
 
 # ---------------------------------------------------------------------------
 echo

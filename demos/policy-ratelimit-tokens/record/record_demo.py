@@ -100,6 +100,21 @@ ACTS = [
          usage=["20", "30", "30", "30"],
          inputs=["/as agent-green", "ticket: export as CSV", "ticket: reset 2FA",
                  "/as agent-blue", "/model large", "ticket: upload fails", "ticket: summarize thread"]),
+    dict(title="4 · Shared model limit",
+         caption="the same limiter also carries a limit on the model alone, shared by every\n"
+                 "agent. agent-blue and agent-green together fill it, so agent-green is denied\n"
+                 "even though its own budget has room. another model is unaffected.",
+         snippet="""      limits:
+        - max: 90
+          variables: [subject_id, model]
+        # shared by all agents, small only
+        - max: 150
+          seconds: 600
+          conditions: ["model == 'small'"]""",
+         highlight=["max: 150", "# shared by all agents", "conditions:"],
+         usage=["10", "10", "30"],
+         inputs=["/as agent-green", "/model small", "ticket: billing question",
+                 "ticket: refund request", "/model large", "ticket: archive request"]),
 ]
 
 

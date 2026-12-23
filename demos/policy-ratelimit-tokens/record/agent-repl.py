@@ -84,7 +84,9 @@ class Repl:
             print(f"  {G}200{NC} model reported {used} tokens", flush=True)
             print(f"  {self.spent(key)}", flush=True)
         elif r.status_code == 429:
-            print(f"  {R}429{NC} token budget spent — denied before the model ran", flush=True)
+            lead = (r.headers.get("x-ratelimit-limit") or "").split(",")[0].strip()
+            which = "your token budget" if lead == str(MAX_TOKENS) else f"the model's shared budget ({lead})"
+            print(f"  {R}429{NC} {which} is spent — denied before the model ran", flush=True)
             print(f"  {self.spent((self.identity, self.model))}", flush=True)
             print(f"  {D}Retry-After: {r.headers.get('retry-after')}s   "
                   f"X-RateLimit-Limit: {r.headers.get('x-ratelimit-limit')}{NC}", flush=True)
