@@ -1,0 +1,52 @@
+# Praxis gateway config for the token rate-limit demo (core `praxis` binary).
+#
+# Chain: policy -> router -> load_balancer. The `policy` filter resolves the
+# agent's JWT identity, parses the model from the chat request, and runs the token
+# limiter:
+#
+#   * admitted             -> forwarded to the mock model (HTTP 200); the tokens
+#                             the response reports are charged to the budget
+#   * over the budget      -> ratelimit.exceeded -> HTTP 429 + X-RateLimit-* headers
+#   * no / invalid token   -> identity gate (HTTP 401)
+#
+# `body_access: read_write` is required: the limiter reads `usage` from the
+# buffered response, and a token limiter refuses to load under `read_only`.
+#
+# Run from this directory (config_path is relative to the working directory):
+#   praxis -c praxis.yaml      (run-demo.sh builds the binary and launches it)
+
+admin:
+  metrics_address: "127.0.0.1:9902"
+
+listeners:
+  - name: gateway
+    address: "127.0.0.1:8096"
+    protocol: http
+    filter_chains:
+      - main
+
+filter_chains:
+  - name: main
+    filters:
+      - filter: policy
+        config_path: ./token-policy.yaml
+        body_access: read_write
+        # The JWKS issuer runs on loopback. The engine refuses loopback/private
+        # IdP addresses by default; this demo runs on one host, so opt in.
+        allow_private_idp: true
+
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: mock-model
+
+      - filter: load_balancer
+        clusters:
+          - name: mock-model
+            endpoints:
+              - "127.0.0.1:9101"
+
+# The mock model runs on loopback. Praxis refuses private/loopback upstreams by
+# default; opt in for this single-host demo.
+insecure_options:
+  allow_private_endpoints: true

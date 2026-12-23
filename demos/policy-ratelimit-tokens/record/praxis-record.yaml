@@ -1,0 +1,48 @@
+# Gateway config for the RECORDING (core `praxis` binary).
+#
+# Same policy and chain as ../praxis.yaml, with the `access_log` filter added so
+# the recording's "gateway activity" pane can show each request's status and
+# whether it reached the backend (`upstream`). The backend is the deterministic
+# mock model (../docker-compose.yml, :9101): the recording is reproducible and
+# needs no API key or GPU.
+#
+# Launch from the demo root (config_path is relative to the working directory):
+#   praxis -c record/praxis-record.yaml      (record_demo.py does this)
+
+admin:
+  metrics_address: "127.0.0.1:9902"
+
+listeners:
+  - name: gateway
+    address: "127.0.0.1:8096"
+    protocol: http
+    filter_chains:
+      - main
+
+filter_chains:
+  - name: main
+    filters:
+      - filter: policy
+        config_path: ./token-policy.yaml
+        body_access: read_write
+        allow_private_idp: true
+
+      # One record per request, written live to a file the activity pane tails.
+      - filter: access_log
+        sink:
+          type: file
+          path: record/access.ndjson
+
+      - filter: router
+        routes:
+          - path_prefix: "/"
+            cluster: mock-model
+
+      - filter: load_balancer
+        clusters:
+          - name: mock-model
+            endpoints:
+              - "127.0.0.1:9101"
+
+insecure_options:
+  allow_private_endpoints: true
