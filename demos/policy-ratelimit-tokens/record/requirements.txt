@@ -1,0 +1,4 @@
+# Recording harness only (record/agent-repl.py, record_demo.py). The deterministic
+# run-demo.sh needs none of this. Install into a venv:
+#   python3 -m venv record/.venv && record/.venv/bin/pip install -r record/requirements.txt
+httpx>=0.27,<1

@@ -87,7 +87,8 @@ header() { grep -i "^$1:" "$HDRS" | head -1 | sed 's/^[^:]*: *//' | tr -d '\r'; 
 
 # budget <agent> <model> — the derived counter against the per-agent budget.
 budget() {
-  info "budget used: agent-$1 on $2 = ${LEDGER["$1|$2"]:-0} / ${MAX_PER_AGENT} tokens (derived from reported usage)"
+  local used="${LEDGER["$1|$2"]:-0}"
+  info "Spent so far: ${used} tokens ($(( (200 * used + MAX_PER_AGENT) / (2 * MAX_PER_AGENT) ))% of budget) — agent-$1 on $2, derived from reported usage"
 }
 
 served()       { curl -s "${MODEL}/__count" | jq -r '.served'; }
