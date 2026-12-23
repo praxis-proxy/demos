@@ -10,7 +10,10 @@
 #   * `ratelimit.llm_output` dispatch, so the token budget is charged with the
 #     usage the model reports (praxis-proxy/praxis#1852);
 #   * the draft-03 `X-RateLimit-*` headers on a 429 (praxis-proxy/praxis#1795);
-#   * PPE v0.9.0 or later (token accounting, praxis-proxy/policy#417).
+#   * PPE with token accounting (praxis-proxy/policy#417). Core takes PPE from the
+#     `main` branch of praxis-proxy/policy and its Cargo.lock pins the exact commit
+#     (f66eb93 at the default ref below, which PPE v0.9.0 contains), so building
+#     with --locked reproduces the same PPE.
 #
 # Both core changes merged after the v0.9.0-beta tag and no release contains them
 # yet, so the default ref below is a commit on `main`. Replace it with a release
@@ -67,13 +70,13 @@ build_in() {
   # echo the binary path.
   local dir="$1"
   [ -f "$dir/Cargo.toml" ] || die "no Cargo.toml in $dir — not a praxis checkout"
-  log "cargo build --release -p praxis-proxy --features $RATELIMIT_FEATURE  (in $dir)"
+  log "cargo build --locked --release -p praxis-proxy --features $RATELIMIT_FEATURE  (in $dir)"
   log "forcing panic=unwind (the ratelimit plugin refuses to load on an aborting build)"
   # CARGO_PROFILE_RELEASE_PANIC overrides the manifest's [profile.release] panic
   # setting without mutating the checkout (works for a local checkout too).
   ( cd "$dir" \
       && CARGO_PROFILE_RELEASE_PANIC=unwind \
-         cargo build --release -p praxis-proxy --features "$RATELIMIT_FEATURE" >&2 )
+         cargo build --locked --release -p praxis-proxy --features "$RATELIMIT_FEATURE" >&2 )
   local bin="$dir/$REL_BIN"
   [ -x "$bin" ] || die "expected binary not found at $bin"
   log "built $bin"

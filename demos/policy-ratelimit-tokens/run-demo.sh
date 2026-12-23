@@ -128,6 +128,7 @@ step "launching gateway on :8096"
 nohup "$GATEWAY_BIN" -c praxis.yaml > "$GATEWAY_LOG" 2>&1 & GW_PID=$!
 wait_port 127.0.0.1 8096 30 || die "gateway did not start (see $GATEWAY_LOG)"
 ok "gateway listening (log: $GATEWAY_LOG)"
+GATEWAY_UP=$SECONDS
 
 declare -A TOKEN=(
   [blue]="$(cat jwt/tokens/agent-blue.jwt)"
@@ -252,7 +253,47 @@ chat blue medium 10
 expect "next call → 429 (exactly 90 tokens were spent)" "$STATUS" 429
 expect "model ran for the failed call and the 3 admitted calls, not the denials" "$(served_model medium)" 4
 
+step "#7 Best-effort budget — a call admitted under the limit can finish above it"
+reset_served
+# agent-green on `xlarge`, a model nobody has used. The check reads what is already
+# committed, not what a response will report, so the second call is admitted at 80/90.
+chat green xlarge 80
+expect "agent-green chat on xlarge reporting 80 tokens → 200" "$STATUS" 200
+budget green xlarge
+chat green xlarge 80
+expect "second call, admitted while 80 < 90 → 200" "$STATUS" 200
+budget green xlarge
+expect "the budget finished above its limit (derived)" "${LEDGER["green|xlarge"]}" 160
+chat green xlarge 10
+expect "the next call → 429" "$STATUS" 429
+expect "the model served the 2 admitted calls" "$(served_model xlarge)" 2
+info "max is not a hard ceiling: one large completion can overshoot it"
+
+step "#8 Trust basis — no verified identity, no budget"
+reset_served
+# `small`'s shared budget is already spent (step 4). A caller with no verified identity
+# must not even reach the limiter: it is turned away at the identity gate (401), not
+# counted against any budget (which would be a 429).
+chat none small 50
+expect "no credential, on a model whose shared budget is spent → 401 (not 429)" "$STATUS" 401
+expect "the credential-less call is stopped by the identity gate" "$(header X-Policy-Violation)" auth.missing_credential
+chat nosub small 50
+expect "valid token with no subject → 401 (not 429)" "$STATUS" 401
+expect "the subject-less token is stopped by the identity gate" "$(header X-Policy-Violation)" auth.mapping_failed
+chat nosub medium 50
+expect "valid token with no subject, on a fresh model → 401" "$STATUS" 401
+expect "the model saw none of the unidentified calls" "$(served)" 0
+
 # ---------------------------------------------------------------------------
+# Counters expire with the 600s window (token-policy.yaml). A run that gets close to it
+# could see a counter reset mid-demo and an expected 429 come back a 200.
+elapsed=$(( SECONDS - GATEWAY_UP ))
+if [ "$elapsed" -ge 540 ]; then
+  bad "run took ${elapsed}s, too close to the 600s window: counters may have reset"
+else
+  info "walkthrough took ${elapsed}s of the 600s counter window"
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then
   printf "\033[1;32mAll token rate-limit checks passed.\033[0m\n"
