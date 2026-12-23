@@ -10,6 +10,7 @@ The token usage is never random. The caller programs it per request with a
 demo-only header, so the verification can predict every counter:
 
     X-Mock-Total-Tokens: <n>      report usage.total_tokens = n
+    X-Mock-Total-Tokens: 0        report usage.total_tokens = 0
     X-Mock-Total-Tokens: none     report a completion with no `usage` at all
     X-Mock-Status: <code>         answer with this HTTP status instead (e.g. 500)
 
@@ -45,7 +46,7 @@ def _served():
 
 
 def _usage(total):
-    prompt = max(1, total // 2)
+    prompt = total // 2
     return {"prompt_tokens": prompt, "completion_tokens": total - prompt, "total_tokens": total}
 
 

@@ -115,6 +115,32 @@ ACTS = [
          usage=["10", "10", "30"],
          inputs=["/as agent-green", "/model small", "ticket: billing question",
                  "ticket: refund request", "/model large", "ticket: archive request"]),
+    dict(title="5 · Missing usage",
+         caption="a completion that reports no usage, or zero, is still charged: the policy's\n"
+                 "missing_usage_charge (40). omitting the report cannot make a call free. here\n"
+                 "40 + 40 + 10 spends the whole 90 budget, so the next call is denied.",
+         snippet="""      unit: tokens
+      # charged when the model reports no usage (or zero)
+      missing_usage_charge: 40
+      limits:
+        - max: 90""",
+         highlight=["missing_usage_charge: 40", "# charged when"],
+         usage=["none", "0", "10", "10"],
+         inputs=["/as agent-green", "/model medium", "ticket: translate this", "ticket: tag this",
+                 "ticket: classify this", "ticket: one more"]),
+    dict(title="6 · Uncharged outcomes",
+         caption="the budget is charged only for what the model reports. an upstream failure\n"
+                 "and a request denied before the model runs spend nothing: three 30-token calls\n"
+                 "still fit, and the fourth is denied at exactly 90.",
+         snippet="""    hooks: [ratelimit.llm_input, ratelimit.llm_output]
+    # llm_input: check the budget before the model runs
+    # llm_output: charge what the model reported
+    # no report (failed call, denied call) -> no charge""",
+         highlight=["# llm_input:", "# llm_output:", "# no report"],
+         usage=["fail", "50", "30", "30", "30", "10"],
+         inputs=["/as agent-blue", "/model medium", "ticket: crash dump",
+                 "/as none", "ticket: anonymous question", "/as agent-blue",
+                 "ticket: first", "ticket: second", "ticket: third", "ticket: fourth"]),
 ]
 
 

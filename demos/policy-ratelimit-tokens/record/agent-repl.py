@@ -25,8 +25,10 @@ Env:
   GATEWAY_URL   default http://127.0.0.1:8096
   TOKENS_DIR    default jwt/tokens
   MAX_TOKENS    per-agent, per-model budget in token-policy.yaml (default 90)
+  MISSING_CHARGE   missing_usage_charge in token-policy.yaml (default 40)
   DEMO_TOKEN_PLAN  comma-separated usage the model reports, one entry per chat
-                   call, in order (a number, or `none` for no usage); default 30
+                   call, in order: a number, `0`, `none` (no usage) or `fail` (the
+                   model answers 500); default 30
 """
 import os
 import sys
@@ -36,6 +38,7 @@ import httpx
 GATEWAY = os.environ.get("GATEWAY_URL", "http://127.0.0.1:8096").rstrip("/")
 TOKENS_DIR = os.environ.get("TOKENS_DIR", "jwt/tokens")
 MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "90"))
+MISSING_CHARGE = int(os.environ.get("MISSING_CHARGE", "40"))
 
 B = "\033[1;34m"; G = "\033[1;32m"; R = "\033[1;31m"; Y = "\033[1;33m"; D = "\033[2m"; NC = "\033[0m"
 
@@ -67,7 +70,10 @@ class Repl:
     def chat(self, text):
         # The next programmed usage; the agent has no say in it.
         tokens = self.plan.pop(0) if self.plan else "30"
-        headers = {"Content-Type": "application/json", "X-Mock-Total-Tokens": tokens}
+        headers = {"Content-Type": "application/json",
+                   "X-Mock-Total-Tokens": "none" if tokens == "fail" else tokens}
+        if tokens == "fail":
+            headers["X-Mock-Status"] = "500"
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         body = {"model": self.model, "messages": [{"role": "user", "content": text}]}
@@ -79,9 +85,14 @@ class Repl:
         if r.status_code == 200:
             used = (r.json().get("usage") or {}).get("total_tokens")
             key = (self.identity, self.model)
-            if used is not None:
+            if not used:  # no usage, or zero: the limiter charges the fallback
+                self.ledger[key] = self.ledger.get(key, 0) + MISSING_CHARGE
+                said = "no usage" if used is None else "zero tokens"
+                print(f"  {G}200{NC} model reported {said} — charged {MISSING_CHARGE} "
+                      f"(missing_usage_charge)", flush=True)
+            else:
                 self.ledger[key] = self.ledger.get(key, 0) + used
-            print(f"  {G}200{NC} model reported {used} tokens", flush=True)
+                print(f"  {G}200{NC} model reported {used} tokens", flush=True)
             print(f"  {self.spent(key)}", flush=True)
         elif r.status_code == 429:
             lead = (r.headers.get("x-ratelimit-limit") or "").split(",")[0].strip()
@@ -94,6 +105,9 @@ class Repl:
                   f"X-RateLimit-Reset: {r.headers.get('x-ratelimit-reset')}{NC}", flush=True)
         elif r.status_code == 401:
             print(f"  {Y}401{NC} unauthorized — no verified agent identity", flush=True)
+        elif r.status_code >= 500:
+            print(f"  {R}{r.status_code}{NC} the model failed — nothing was charged", flush=True)
+            print(f"  {self.spent((self.identity, self.model))}", flush=True)
         else:
             print(f"  {R}{r.status_code}{NC}", flush=True)
 

@@ -55,6 +55,8 @@ wait_port() {  # host port timeout
 MAX_PER_AGENT=90
 # The budget all agents share on `small` (token-policy.yaml).
 SHARED_SMALL=150
+# Charged when a completion reports no usage, or zero (token-policy.yaml).
+MISSING_CHARGE=40
 declare -A LEDGER
 # Rate-limit headers seen on admitted (200) responses. A limiter speaks only when
 # it denies, so this must stay 0.
@@ -64,8 +66,8 @@ RL_ON_ADMITTED=0
 # One chat completion through the gateway as <agent> (blue, green, nosub, or none
 # for no credential). The model fixture reports exactly <tokens> total tokens, or
 # no usage with `none`, or fails with [status]. Sets $STATUS to the HTTP status
-# code and keeps the response headers/body in $HDRS/$BODY. A 200 that reports
-# usage is added to the ledger.
+# code and keeps the response headers/body in $HDRS/$BODY. A 200 is added to the
+# ledger: the usage it reported, or the fallback charge when it reported none.
 STATUS=""
 chat() {
   local agent="$1" model="$2" tokens="$3" fail="${4:-}"
@@ -79,7 +81,9 @@ chat() {
     RL_ON_ADMITTED=$(( RL_ON_ADMITTED + $(grep -ci '^x-ratelimit' "$HDRS" || true) ))
     local used
     used="$(jq -r '.usage.total_tokens // empty' "$BODY")"
-    [ -n "$used" ] && LEDGER["$agent|$model"]=$(( ${LEDGER["$agent|$model"]:-0} + used ))
+    # No usage, or zero, is charged the fixed fallback.
+    { [ -z "$used" ] || [ "$used" = 0 ]; } && used="$MISSING_CHARGE"
+    LEDGER["$agent|$model"]=$(( ${LEDGER["$agent|$model"]:-0} + used ))
   fi
   return 0
 }
@@ -207,6 +211,46 @@ expect "agent-green's own spend is still under its budget (derived)" "${LEDGER["
 chat green large 30
 expect "agent-green chat on large (another model, unaffected) → 200" "$STATUS" 200
 expect "model served 1 small and 1 large" "$(served_model small)/$(served_model large)" "1/1"
+
+step "#5 Missing usage — a completion that reports none is charged a fixed fallback"
+reset_served
+# agent-green on `medium`, a model nobody has used (so its budget is untouched).
+chat green medium none
+expect "completion with no usage → 200" "$STATUS" 200
+budget green medium
+chat green medium 0
+expect "completion reporting zero tokens → 200" "$STATUS" 200
+budget green medium
+chat green medium 10
+expect "completion reporting 10 tokens → 200" "$STATUS" 200
+budget green medium
+# 40 + 40 + 10 = 90. Had either report been free, the counter would sit below the
+# budget and this call would still be admitted.
+chat green medium 10
+expect "next call → 429 (the fallback charged both reports)" "$STATUS" 429
+expect "the model served only the 3 admitted calls" "$(served_model medium)" 3
+grep -q "reported no token usage" "$GATEWAY_LOG" \
+  && ok "gateway log warned that missing_usage_charge was applied" \
+  || bad "no missing-usage warning in $GATEWAY_LOG"
+
+step "#6 Uncharged outcomes — a failed call and a pre-model denial spend no budget"
+reset_served
+# agent-blue on `medium`, also untouched. Neither the failure nor the denial below may
+# spend any of its 90 tokens.
+chat blue medium none 500
+expect "upstream failure → 500" "$STATUS" 500
+budget blue medium
+chat none medium 50
+expect "no credential → 401 (denied before the model)" "$STATUS" 401
+# If either had been charged, these three 30-token calls could not all be admitted.
+for n in 1 2 3; do
+  chat blue medium 30
+  expect "agent-blue chat on medium reporting 30 tokens ($n/3)" "$STATUS" 200
+  budget blue medium
+done
+chat blue medium 10
+expect "next call → 429 (exactly 90 tokens were spent)" "$STATUS" 429
+expect "model ran for the failed call and the 3 admitted calls, not the denials" "$(served_model medium)" 4
 
 # ---------------------------------------------------------------------------
 echo
