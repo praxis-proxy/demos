@@ -44,22 +44,50 @@ wait_port() {  # host port timeout
   while ! (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; do
     i=$((i + 1)); [ "$i" -ge "$timeout" ] && return 1; sleep 1
   done
-  exec 3>&- 2>/dev/null || true
+  exec 3>&- || true
   return 0
 }
 
-# chat <token> <model> <tokens|none> [status]
-# One chat completion through the gateway. The model reports exactly <tokens>
-# total tokens (or no usage with `none`, or fails with [status]). Prints the HTTP
-# status code; the response headers and body are kept in $HDRS and $BODY.
+# The per-agent, per-model budget the policy sets (token-policy.yaml). The gateway
+# does not expose its counters, so the demo derives each one: LEDGER is the running
+# sum of the `usage.total_tokens` every admitted response reported, per agent and
+# model. That is exactly what the limiter charges, so the sum is the counter.
+MAX_PER_AGENT=90
+declare -A LEDGER
+# Rate-limit headers seen on admitted (200) responses. A limiter speaks only when
+# it denies, so this must stay 0.
+RL_ON_ADMITTED=0
+
+# chat <agent|none> <model> <tokens|none> [status]
+# One chat completion through the gateway as <agent> (blue, green, nosub, or none
+# for no credential). The model fixture reports exactly <tokens> total tokens, or
+# no usage with `none`, or fails with [status]. Sets $STATUS to the HTTP status
+# code and keeps the response headers/body in $HDRS/$BODY. A 200 that reports
+# usage is added to the ledger.
+STATUS=""
 chat() {
-  local token="$1" model="$2" tokens="$3" status="${4:-}"
+  local agent="$1" model="$2" tokens="$3" fail="${4:-}"
   local args=(-s -D "$HDRS" -o "$BODY" -w '%{http_code}' -X POST "${GW}/v1/chat/completions"
     -H "Content-Type: application/json" -H "X-Mock-Total-Tokens: ${tokens}"
     -d "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}")
-  [ -n "$token" ] && args+=(-H "Authorization: Bearer ${token}")
-  [ -n "$status" ] && args+=(-H "X-Mock-Status: ${status}")
-  curl "${args[@]}" || echo "000"
+  [ "$agent" != none ] && args+=(-H "Authorization: Bearer ${TOKEN[$agent]}")
+  [ -n "$fail" ] && args+=(-H "X-Mock-Status: ${fail}")
+  STATUS="$(curl "${args[@]}" || echo 000)"
+  if [ "$STATUS" = 200 ]; then
+    RL_ON_ADMITTED=$(( RL_ON_ADMITTED + $(grep -ci '^x-ratelimit' "$HDRS" || true) ))
+    local used
+    used="$(jq -r '.usage.total_tokens // empty' "$BODY")"
+    [ -n "$used" ] && LEDGER["$agent|$model"]=$(( ${LEDGER["$agent|$model"]:-0} + used ))
+  fi
+  return 0
+}
+
+# header <name> — the value of a response header from the last chat call.
+header() { grep -i "^$1:" "$HDRS" | head -1 | sed 's/^[^:]*: *//' | tr -d '\r'; }
+
+# budget <agent> <model> — the derived counter against the per-agent budget.
+budget() {
+  info "budget used: agent-$1 on $2 = ${LEDGER["$1|$2"]:-0} / ${MAX_PER_AGENT} tokens (derived from reported usage)"
 }
 
 served()       { curl -s "${MODEL}/__count" | jq -r '.served'; }
@@ -93,18 +121,47 @@ nohup "$GATEWAY_BIN" -c praxis.yaml > "$GATEWAY_LOG" 2>&1 & GW_PID=$!
 wait_port 127.0.0.1 8096 30 || die "gateway did not start (see $GATEWAY_LOG)"
 ok "gateway listening (log: $GATEWAY_LOG)"
 
-BLUE="$(cat jwt/tokens/agent-blue.jwt)"
-GREEN="$(cat jwt/tokens/agent-green.jwt)"
-NOSUB="$(cat jwt/tokens/nosub.jwt)"
+declare -A TOKEN=(
+  [blue]="$(cat jwt/tokens/agent-blue.jwt)"
+  [green]="$(cat jwt/tokens/agent-green.jwt)"
+  [nosub]="$(cat jwt/tokens/nosub.jwt)"
+)
 
 # ---------------------------------------------------------------------------
 # Walkthrough verification, built up milestone by milestone.
 # ---------------------------------------------------------------------------
 
-step "smoke — an agent reaches the model through the gateway"
+step "#1 Accounting — each admitted call spends the tokens the model reports"
 reset_served
-expect "agent-blue chat (small, 10 tokens)" "$(chat "$BLUE" small 10)" 200
-expect "model served 1 inference" "$(served)" 1
+# Different amounts per call, so the counter visibly moves by usage, not by one.
+for tokens in 20 30 40; do
+  chat blue small "$tokens"
+  expect "agent-blue chat reporting $tokens tokens" "$STATUS" 200
+  budget blue small
+done
+expect "budget used (derived) = 20 + 30 + 40" "${LEDGER["blue|small"]}" 90
+expect "model served 3 inferences" "$(served)" 3
+
+step "#2 Admission gate — once the budget is spent, the next call is denied"
+budget blue small
+chat blue small 10
+expect "agent-blue chat (budget spent) → 429" "$STATUS" 429
+expect "the model served nothing for the denied call" "$(served)" 3
+expect "denial code" "$(jq -r '.code' "$BODY")" ratelimit.exceeded
+expect "X-Policy-Violation" "$(header X-Policy-Violation)" ratelimit.exceeded
+retry="$(header Retry-After)"
+[[ "$retry" =~ ^[0-9]+$ ]] && [ "$retry" -ge 1 ] && [ "$retry" -le 600 ] \
+  && ok "Retry-After → $retry (seconds, within the 600s window)" \
+  || bad "Retry-After → '$retry', expected 1..600"
+limit="$(header X-RateLimit-Limit)"
+expect "X-RateLimit-Limit leads with the per-agent budget" "${limit%%,*}" "$MAX_PER_AGENT"
+info "X-RateLimit-Limit: $limit"
+expect "X-RateLimit-Remaining" "$(header X-RateLimit-Remaining)" 0
+reset="$(header X-RateLimit-Reset)"
+[[ "$reset" =~ ^[0-9]+$ ]] && [ "$reset" -le 600 ] \
+  && ok "X-RateLimit-Reset → $reset (seconds until the counter resets)" \
+  || bad "X-RateLimit-Reset → '$reset', expected 0..600"
+expect "no X-RateLimit-* header on any admitted response" "$RL_ON_ADMITTED" 0
 
 # ---------------------------------------------------------------------------
 echo

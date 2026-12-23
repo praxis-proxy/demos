@@ -83,7 +83,10 @@ build_in() {
 clone_or_update() {
   # Ensure $PRAXIS_SRC is a checkout of $1 at ref $2, then echo its path.
   local url="$1" ref="$2" src="${PRAXIS_SRC:-.praxis-src}"
-  if [ -d "$src/.git" ]; then
+  if [ -d "$src/.git" ] && [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" = "$ref" ]; then
+    # Already at the pinned commit: leave the tree (and cargo's fingerprints) alone.
+    log "$src is already at $ref"
+  elif [ -d "$src/.git" ]; then
     log "updating $src → $ref ($url)"
     git -C "$src" fetch --tags --force origin "$ref" 2>/dev/null \
       || git -C "$src" fetch --tags --force origin
