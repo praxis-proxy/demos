@@ -92,6 +92,7 @@ budget() {
 }
 
 served()       { curl -s "${MODEL}/__count" | jq -r '.served'; }
+served_model() { curl -s "${MODEL}/__count" | jq -r --arg m "$1" '.by_model[$m] // 0'; }
 reset_served() { curl -s -X POST "${MODEL}/__reset" >/dev/null; }
 
 # expect <label> <actual> <expected>
@@ -163,6 +164,28 @@ reset="$(header X-RateLimit-Reset)"
   && ok "X-RateLimit-Reset → $reset (seconds until the counter resets)" \
   || bad "X-RateLimit-Reset → '$reset', expected 0..600"
 expect "no X-RateLimit-* header on any admitted response" "$RL_ON_ADMITTED" 0
+
+step "#3 Per-agent, per-model budgets — keyed on the verified agent and the model"
+reset_served
+# agent-blue is throttled on `small`. agent-green is a different agent, so it has its
+# own budget on the same model. (Kept under the shared `small` limit, step 4's subject.)
+for tokens in 20 30; do
+  chat green small "$tokens"
+  expect "agent-green chat on small reporting $tokens tokens, while agent-blue is throttled" "$STATUS" 200
+  budget green small
+done
+chat blue small 10
+expect "agent-blue is still throttled on small" "$STATUS" 429
+# agent-blue exhausted `small`, but its budget on another model is its own.
+for tokens in 30 30; do
+  chat blue large "$tokens"
+  expect "agent-blue chat on large reporting $tokens tokens (exhausted on small)" "$STATUS" 200
+  budget blue large
+done
+expect "agent-green's spend is its own (derived)" "${LEDGER["green|small"]}" 50
+expect "agent-blue's spend on large is its own (derived)" "${LEDGER["blue|large"]}" 60
+expect "agent-blue's small budget is untouched by large (derived)" "${LEDGER["blue|small"]}" 90
+expect "model served 2 small (green) and 2 large (blue)" "$(served_model small)/$(served_model large)" "2/2"
 
 # ---------------------------------------------------------------------------
 echo

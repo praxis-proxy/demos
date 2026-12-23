@@ -85,6 +85,21 @@ ACTS = [
          snippet=LIMITER, highlight=["ratelimit.llm_input", "max: 90"],
          usage=["10"],
          inputs=["ticket: app crash on upload"]),
+    dict(title="3 · Per-agent, per-model budgets",
+         caption="the counter is keyed on the verified agent and the model. agent-blue is\n"
+                 "throttled on small, yet agent-green still has its own budget there, and\n"
+                 "agent-blue still has a separate budget on the large model.",
+         snippet="""      bindings:
+        subject_id: subject.id
+        model: llm.model.id
+      limits:
+        - max: 90
+          seconds: 600
+          variables: [subject_id, model]""",
+         highlight=["subject_id: subject.id", "model: llm.model.id", "variables: [subject_id, model]"],
+         usage=["20", "30", "30", "30"],
+         inputs=["/as agent-green", "ticket: export as CSV", "ticket: reset 2FA",
+                 "/as agent-blue", "/model large", "ticket: upload fails", "ticket: summarize thread"]),
 ]
 
 
